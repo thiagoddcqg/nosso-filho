@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {makeReview,hasReview,overlayReviews,nextQuotaRetry,quotaError} from '../src/offline'
+import {makeReview,hasReview,overlayReviews,legacyReviews,validateReviewBackup,nextQuotaRetry,quotaError} from '../src/offline'
 import type {NameRecord} from '../src/domain'
 const n:NameRecord={id:'x',name:'Abel',nameKey:'abel',meaning:'',origin:'',notes:'',status:'pending',revision:'10:123000',createdBy:'m',createdAt:1,updatedAt:10000,history:[]}
 const id='11111111-1111-4111-8111-111111111111'
@@ -25,10 +25,19 @@ describe('fila de avaliações offline',()=>{
     expect(hasReview(confirmed,q)).toBe(true)
     expect(hasReview(confirmed,{...q,uid:'f'})).toBe(false)
   })
-  it('renova após meia-noite do Pacífico, com horário de verão',()=>{
-    expect(new Date(nextQuotaRetry(Date.parse('2026-12-19T22:00:00Z'))).toISOString()).toBe('2026-12-20T08:05:00.000Z')
-    expect(new Date(nextQuotaRetry(Date.parse('2026-07-19T22:00:00Z'))).toISOString()).toBe('2026-07-20T07:05:00.000Z')
-    expect(new Date(nextQuotaRetry(Date.parse('2026-12-20T08:08:00Z'))).toISOString()).toBe('2026-12-20T08:23:00.000Z')
-    expect(quotaError({code:'resource-exhausted'})).toBe(true)
+  it('aguarda limitações temporárias sem a janela diária do Firestore',()=>{
+    expect(nextQuotaRetry(1000)).toBe(301000)
+    expect(quotaError({status:429})).toBe(true)
+  })
+  it('recupera decisões antigas por identidade, preserva revisão e reenvia confirmação idempotente',()=>{
+    const q=makeReview(n,'m','mother','approve',id,1000)
+    const copied=legacyReviews([{...q,state:'committed',lease:99,owner:'old'}],[],'m','mother')
+    expect(copied).toHaveLength(1)
+    expect(copied[0]).toMatchObject({id,uid:'m',revision:'10:123000',performedAt:1000,state:'pending'})
+    expect(copied[0].lease).toBeUndefined()
+    expect(legacyReviews([q],copied,'m','mother')).toHaveLength(1)
+    expect(legacyReviews([q],[],'f','father')).toHaveLength(0)
+    expect(validateReviewBackup({version:1,identity:'m',role:'mother',reviews:[q]},'m','mother')).toEqual([q])
+    expect(()=>validateReviewBackup({version:1,identity:'m',role:'mother',reviews:[q]},'f','father')).toThrow()
   })
 })

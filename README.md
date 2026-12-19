@@ -1,242 +1,99 @@
-# Nosso Filho
+# Nosso Filho 2.1.0 — Supabase
 
-Aplicação Web privada para os pais cadastrarem nomes masculinos para o bebê e escolherem juntos. O código é hospedado pelo GitHub Pages; os dados ficam no Cloud Firestore, restritos a dois perfis autorizados.
+Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
-## Sobre o repositório
+**Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
 
-| Campo | Valor |
-|---|---|
-| Repository name | `nosso-filho` |
-| Description | Aplicação para cadastro e escolha compartilhada do nome do bebê, com aprovação em duas etapas. |
-| Visibility | Public (necessário para GitHub Pages no plano gratuito do GitHub) |
-| Add README | No, o projeto já contém |
-| Add .gitignore | None, o projeto já contém |
-| Add license | None (projeto pessoal, sem licença de distribuição escolhida) |
-| Topics (opcional) | `react`, `typescript`, `firebase`, `firestore`, `pwa`, `github-pages` |
-| Branch principal | `main` |
+## Recado de amor do dia (2.1.0)
 
-**Importante:** o código público não significa dados públicos. A privacidade dos nomes depende das regras do Firestore e do cadastro dos dois UIDs. Não coloque dados de família, senhas, chaves de conta de serviço, tokens de administração ou listas de nomes pessoais no repositório.
+- Um cartão no topo da página de nomes aparece somente no perfil autorizado da mãe (não no pai nem na demonstração).
+- São 187 mensagens originais, uma por dia de 19/12/2026 a 23/06/2027, inclusive. A troca acompanha o calendário de Brasília, inclusive se a página permanecer aberta. Há mais 20 recados que se alternam após a data prevista, sem presumir que o nascimento ocorreu.
+- O cartão é assinado "Com amor, Thiago" e mostra os dias restantes até a data prevista (estimativa, não data definitiva).
+- Conteúdo estático em `src/dailyLove.ts`: funciona offline, sem chamadas extras de API, consultas ao Supabase, tabelas ou alterações de banco. As mensagens do pacote público podem ser lidas no código; a restrição por perfil é visual, não de confidencialidade.
+- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração nem executar o SQL novamente.
 
-## 1. Criar o Firebase (plano Spark)
+## 1. Criar o destino
 
-1. Acesse [console.firebase.google.com](https://console.firebase.google.com/), clique em **Adicionar projeto** e informe `nosso-filho` ou um identificador disponível. O Google Analytics é opcional; não é necessário.
-2. No painel do projeto, clique em **Adicionar app** e escolha Web (ícone `</>`). Registre o app. Não é necessário ativar o Firebase Hosting.
-3. Copie o objeto `firebaseConfig` mostrado na configuração do SDK. Os campos necessários são `apiKey`, `authDomain`, `projectId` e `appId`; os outros campos fornecidos pelo Firebase podem ser mantidos.
-4. Abra **Authentication → Sign-in method** e ative **Google**. Informe o e-mail de suporte solicitado pelo console.
-5. Em **Authentication → Settings → Authorized domains**, adicione o domínio `SEU-USUARIO.github.io` (sem https, sem /nosso-filho). Caso pretenda testar localmente, adicione `localhost`. O domínio `firebaseapp.com` do projeto deve continuar autorizado.
-6. Abra **Firestore Database → Create database**, escolha a edição Standard, selecione a região disponível apropriada e inicie em modo de produção (não modo de teste).
-7. Em **Firestore Database → Rules**, copie integralmente o conteúdo de `firestore.rules` deste projeto e clique em **Publish**. Faça isso **antes** de compartilhar a aplicação.
+1. Abra [Supabase](https://supabase.com/dashboard), crie um projeto no plano Free (ex.: `nosso-filho`). Guarde a senha do banco em local seguro.
+2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
+3. No menu Connect ou Settings → API Keys, copie a URL `https://<referência>.supabase.co` e a chave **sb_publishable_...**. Nunca use a chave secret ou service_role no GitHub, na aplicação ou no frontend.
+4. Configure o provedor Google em Authentication → Sign In / Providers. No Google Auth Platform, crie um cliente OAuth Web, configure a origem JavaScript `https://thiagoddcqg.github.io`, e copie o callback exibido pelo provedor Supabase (`https://<referência>.supabase.co/auth/v1/callback`) para as URIs autorizadas. Insira o Client ID e Client Secret apenas na configuração do provedor Google no Supabase. Se o consentimento Google estiver em teste, inclua as duas contas como usuários de teste.
+5. Em Authentication → URL Configuration, defina Site URL e Redirect URLs como `https://thiagoddcqg.github.io/nosso-filho/`. Se usar domínio ou caminho diferente, configure o endereço real exato (preserve a mesma origem para recuperar o IndexedDB).
 
-O plano gratuito Spark oferece cotas suficientes para o uso familiar pretendido; não ative o plano Blaze sem necessidade. Consulte [preços](https://firebase.google.com/pricing) e [cotas](https://firebase.google.com/docs/firestore/quotas).
+Referências: [Google OAuth](https://supabase.com/docs/guides/auth/social-sign-in/auth-google), [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls), [API Keys](https://supabase.com/docs/guides/getting-started/api-keys).
 
-## 2. Publicar no GitHub Pages
+## 2. Exportar e transferir o banco anterior
 
-1. Crie um repositório vazio chamado `nosso-filho`, de acordo com a tabela acima.
-2. Extraia o ZIP. Abra a pasta `nosso-filho` pelo terminal. Ela deve conter `package.json` e a pasta oculta `.github`.
-3. No GitHub, abra o repositório e vá a **Settings → Secrets and variables → Actions → Variables → New repository variable**.
-4. Crie a variável **FIREBASE_CONFIG** e cole o objeto JSON de configuração Web indicado no passo 1. Exemplo (valores meramente ilustrativos):
-
-```json
-{"apiKey":"SUBSTITUA","authDomain":"SEU-PROJETO.firebaseapp.com","projectId":"SEU-PROJETO","appId":"SUBSTITUA"}
-```
-
-O console pode entregar um objeto JavaScript com propriedades sem aspas. Converta-o para JSON válido, com aspas duplas nos nomes das propriedades e nas strings. Não cole o texto `const firebaseConfig =`. Esta configuração do SDK Web é pública por natureza, inclusive quando embutida no build. Nunca forneça credenciais privilegiadas.
-
-5. Em **Settings → Pages → Build and deployment → Source**, escolha **GitHub Actions**.
-6. Envie os arquivos:
+- Pare de utilizar o app antigo nos dois aparelhos. Em caso de decisões offline, NÃO limpe ou desinstale. O app 2.0 recupera a fila antiga no mesmo navegador e endereço, depois de validar o perfil histórico.
+- Para congelar alterações durante a migração, após fechar os apps antigos, publique opcionalmente `migration/firebase-somente-leitura.rules` no Firestore. Guarde as regras anteriores no histórico. Isso impede novas gravações do cliente antigo, mas não apaga nada.
+- No Google Cloud Shell, use o editor para carregar **scripts/migrar_firebase_supabase.py** (arquivo único). Execute:
 
 ```bash
-git init
-git add .
-git commit -m "feat: inicia aplicação Nosso Filho"
-git branch -M main
-git remote add origin https://github.com/SEU-USUARIO/nosso-filho.git
-git push -u origin main
+python3 ~/migrar_firebase_supabase.py --project nosso-filho-9a5a8
 ```
 
-7. Abra **Actions**, aguarde o workflow **Publicar no GitHub Pages** concluir e acesse o endereço exibido em **Settings → Pages**, que normalmente será `https://SEU-USUARIO.github.io/nosso-filho/`.
+O script usa a autenticação gcloud já existente, lista todos os documentos de `names`, `members`, `deletedNames` e `ingestions`, cria uma pasta privada e gera:
+- `backup-firebase.json`: cópia dos dados;
+- `importar_supabase.sql`: importação atômica, exclusiva de base vazia. Preserva IDs, chaves únicas, significados, origem, observações, estado, histórico, datas, revisão Firestore em segundos:nanossegundos, exclusões e cursor de ingestão IBGE;
+- `autorizar_membros.sql`: mapeamento dos perfis antigos para os novos UUIDs de autenticação.
 
-Se o primeiro workflow executar antes das configurações, configure-as e use **Actions → Publicar no GitHub Pages → Run workflow** novamente. Sem configuração válida, a aplicação mostra apenas uma demonstração temporária e não acessa o banco.
+A exportação está sujeita à disponibilidade/cota do Firebase. Se ocorrer erro, aguarde a renovação e execute novamente. Mantenha o banco anterior intacto. Não publique os arquivos gerados no GitHub; contêm dados privados.
 
-## 3. Autorizar os dois perfis (obrigatório)
+Baixe a pasta gerada para seu computador e execute **importar_supabase.sql** no SQL Editor do Supabase. Confira a contagem total, contagem por estado, eventos e posição IBGE com a origem. O SQL recusa reimportação em banco preenchido ou liberado. Não é necessário pagar, criar servidor Render ou Cloud Function.
 
-A aplicação não autoriza automaticamente usuários que fazem login. Qualquer pessoa que abra o endereço pode ver a tela de login, mas um usuário não autorizado não consegue ler nem gravar nomes. Para permitir exatamente duas contas:
+## 3. Preparar publicação
 
-1. Abra o site e entre com sua conta Google. Na tela **Acesso aguardando autorização**, copie seu UID (ou veja-o em **Firebase Authentication → Users**).
-2. Em **Firestore Database → Data**, crie a coleção `members` se ainda não existir.
-3. Crie um documento cujo ID seja **exatamente o seu UID**. Adicione o campo `role`, tipo **string**, valor **father**.
-4. Peça à sua esposa que abra o site, entre com a conta Google dela e envie o UID. Crie outro documento em `members` com o UID dela e o campo `role`, tipo **string**, valor **mother**.
-5. O aplicativo observa o documento de perfil em tempo real e libera o acesso quando ele é criado. Se não liberar imediatamente, atualize o site.
+No GitHub, repositório nosso-filho → Settings → Secrets and variables → Actions → **Variables**, configure:
 
-Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um administrador no console; o cliente não tem permissão para criar ou editar perfis. Para revogar acesso, exclua o documento `members/{uid}`. O acesso ao console do Firebase deve ficar restrito ao administrador.
+| Name | Value |
+| --- | --- |
+| SUPABASE_URL | URL do projeto |
+| SUPABASE_PUBLISHABLE_KEY | chave começando com sb_publishable_ |
+| LEGACY_FIREBASE_PROJECT | nosso-filho-9a5a8 (opcional, padrão já definido) |
 
-## 4. Fluxo da aplicação
+A chave Firebase anterior pode permanecer como variável para eventual rollback; não é usada pelo novo app. O workflow valida a presença das chaves públicas antes de publicar e roda testes de domínio, banco e compilação.
 
-- Os dois podem cadastrar nomes, que começam em **Não analisados**.
-- Somente a mãe aprova ou rejeita na primeira etapa. Ela também pode colocar um nome não analisado em **Em análise** para decidir depois. Nessa categoria, somente a mãe pode aprovar, rejeitar ou voltar para Não analisados. O pai pode consultar, mas não alterar esses nomes. A contagem de avaliações concluídas da mãe exclui os nomes em análise.
-- Somente o pai aprova ou rejeita um nome aprovado pela mãe.
-- O nome só chega a **Aprovados pelo casal** após as duas aprovações.
-- Nomes rejeitados são agrupados, mas a interface identifica quem rejeitou.
-- Os dois podem reabrir avaliações concluídas; apenas a mãe pode reabrir um nome em análise. O nome volta à primeira etapa da mãe e conserva o histórico.
-- Somente nomes pendentes podem ser editados. Se um nome avaliado precisar ser corrigido, reabra antes.
-- Os dois podem excluir definitivamente nomes pendentes ou rejeitados, mediante confirmação. A exclusão remove também o histórico.
-- Busca ignora maiúsculas e acentos; ordenação por nome ou data; filtros por etapa. A unicidade é validada pelo banco, incluindo inclusões simultâneas e edição de nomes pendentes. João e joao são equivalentes; Mateus e Matheus são nomes distintos.
-- Significado, origem e observações são opcionais e podem ser inseridos manualmente ou importados.
-- Colagem direta de até 5.000 nomes: Importar nomes → Colar nomes → cole um nome por linha (ou separados por vírgula ou ponto e vírgula) → Analisar lista → Importar. Nomes compostos e nomes com caracteres diferentes de letras latinas são ignorados; significados, origens e observações ficam vazios.
-- Importação de CSV UTF-8 e Excel .xlsx (primeira aba), com cabeçalho Nome e colunas opcionais Significado, Origem e Observações. Todos os nomes novos iniciam como pendentes. A carga ignora repetidos, compostos e inválidos, sem sobrescrever registros. Até 5.000 linhas por arquivo (5 MB); durante a carga mantenha a janela aberta. Se houver erro, tente novamente: o índice impede repetir os registros já salvos.
-- A coleção nameKeys é criada automaticamente; não crie nem altere seus documentos manualmente. Ela reserva um nome mesmo quando rejeitado. A exclusão definitiva libera a chave.
-- Somente prenomes simples são aceitos, com letras latinas e acentos, sem espaços internos, hífens ou apóstrofos. Os registros antigos fora desse padrão devem ser removidos por uma migração administrativa separada, que remove seus históricos, inclusive se já avaliados. Os nomes simples não são afetados.
-- Visualização opcional com sobrenomes (preferência local em cada dispositivo), tema claro/escuro e exportação de todos os nomes em CSV.
+Extraia o ZIP em uma pasta separada. No Windows, com o repositório anterior limpo e com commit, pode usar:
 
-As regras do Firestore validam papel, transição, campos e autor do evento. Atualizações e exclusões são transacionais, com checagem de alteração concorrente. Os timestamps de criação e última atualização são do servidor; as datas individuais do histórico vêm do dispositivo, validadas com tolerância de 10 minutos em relação ao servidor (mantenha o relógio automático ativado).
-
-## 5. Desenvolvimento e atualização
-
-### Atualização 1.7.1 → 1.7.2
-
-- O aplicativo aproveita a assinatura ativa de nomes para receber alterações confirmadas, sem uma leitura adicional após cada cadastro ou avaliação. Busca, filtros, paginação, exportação e gestão continuam locais.
-- Importação em grupos atômicos de até 4 nomes (o lote do IBGE continua com até 100 posições). As regras validam a unicidade; apenas se houver possível colisão são consultados os índices do grupo.
-- Em caso de cota excedida, a importação para no primeiro grupo que falhar, sem avançar o cursor. Os grupos já concluídos permanecem cadastrados.
-- Em **Economia de leituras**, no rodapé, cada pessoa pode ativar voluntariamente o cache persistente para um dispositivo pessoal. Dados podem permanecer armazenados após sair, e o cache pode ser desativado/limpo. A autorização é sempre confirmada pelo servidor. Uma nova consulta completa ainda pode ocorrer após longo período desconectado; a primeira consulta lê a coleção inteira.
-- O ícone **Gestão de atividades** no topo apresenta indicadores diários por perfil, com gráficos de 7, 30 e 90 dias, calculados exclusivamente do histórico já carregado. Os campos opcionais preenchidos passam a ser registrados como eventos a partir desta versão; não é possível recuperar o detalhamento anterior. Analisados conta nomes distintos com decisão no dia; os demais indicadores contam eventos/campos. Nomes excluídos não estão no histórico.
-- Publique o novo `firestore.rules` antes de usar a versão 1.7.2; ambos os dispositivos devem atualizar. Não é necessário migrar os dados antigos.
-
-### Atualização 1.7.0 → 1.7.1
-
-- A sincronização do IBGE passa a consultar até 100 posições por lote, com prévia e confirmação. Duplicatas e nomes inválidos continuam sendo ignorados, podendo resultar em menos de 100 inclusões.
-- Publique o novo `firestore.rules` antes de sincronizar novamente. O cursor e todo o histórico anterior são preservados, inclusive lotes de 1.000 posições já concluídos. Não é necessária migração.
-
-### Atualização 1.6.1 → 1.7.0
-- Publique o novo arquivo `firestore.rules` no Firebase Console antes de abrir a nova função. A coleção `ingestions` e seu documento `ibge2022` são criados automaticamente ao confirmar o primeiro lote.
-- Em **Sincronizar IBGE** (ou Importar nomes → Sincronizar IBGE), consulte o próximo lote de até 1.000 posições consecutivas do ranking nacional masculino do [Censo 2022](https://censo2022.ibge.gov.br/nomes/). Endpoint: `https://servicodados.ibge.gov.br/api/v3/nomes/2022/localidade/0/ranking/nome?page=1&sexo=M`.
-- Confira a prévia e confirme. Só cria prenomes simples ainda inexistentes, no status inicial; não sobrescreve registros, não exclui nomes e não modifica avaliações. Nomes unissex registrados no sexo masculino também podem constar do ranking. A grafia pode não incluir acentos.
-- O controle compartilhado mostra lotes concluídos, posições processadas, novos nomes dos lotes concluídos, data, perfil, duplicatas e inválidos. Se um lote não tiver novos nomes, confirme sua conclusão para liberar o próximo. Se uma consulta ou gravação falhar, a posição permanece no último lote concluído; retomar ignora nomes já gravados. O total de novos nos lotes concluídos não contabiliza inserções de tentativas interrompidas, embora elas permaneçam no cadastro.
-- A consulta depende da disponibilidade do endpoint no navegador. Se houver erro de rede/CORS, use a importação manual. Os dados são censitários, não registros em tempo real. Não há sincronização em segundo plano nem nova credencial.
-- A confirmação de cada lote grava somente os nomes novos e o histórico/posição de ingestão no Firebase. Nenhuma migração precisa ser executada.
-
-### Atualização 1.6.0 → 1.6.1
-
-- **Não analisados** ocupa a primeira posição entre as categorias, inclusive em destaque no celular. **Todos** aparece logo em seguida; os demais filtros mantêm a ordem anterior.
-- Os filtros iniciais de cada perfil, as regras do Firestore e os dados permanecem inalterados.
-
-### Atualização 1.5.0 → 1.6.0
-
-- A mãe entra diretamente em **Não analisados** e o pai em **Aprovados pela mãe**, podendo mudar o filtro a qualquer momento. **Todos** continua exibindo todos os estados.
-- As alterações sincronizam automaticamente, sem atualizar a página inteira. O filtro e a página são preservados quando possível, os totais mudam e a página é preenchida pelos nomes seguintes. Se a última página ficar vazia, volta para a última existente.
-- A paginação é aplicada após busca, filtro e ordenação. Escolha 10, 20, 25, 50, 100, 200, 500 ou uma quantidade personalizada de 1 a 500. A preferência fica no dispositivo. A exportação continua incluindo todos os registros.
-- Nenhuma regra ou migração nova é necessária se as regras da versão 1.5.0 já tiverem sido publicadas. Mantém o listener do Firestore e faz somente uma leitura pontual do registro após uma criação ou atualização; em caso de falha da leitura pontual, o listener continua responsável pela reconciliação.
-- Substitua os arquivos, faça commit e push e atualize os dispositivos do casal.
-
-### Atualização 1.4.0 → 1.5.0
-
-1. No Firebase Console, Firestore → Regras, publique o arquivo `firestore.rules` desta versão.
-2. Substitua os arquivos do repositório e faça commit e push na branch main. Aguarde o deploy e atualize os dispositivos do casal.
-3. No perfil Mãe, use **Em análise** ao lado de Aprovar/Rejeitar nos nomes não analisados. No perfil Pai, essa categoria é somente para consulta.
-4. Não há migração: nomes e históricos existentes permanecem intactos. O Firebase recebe o novo status apenas quando a mãe usar a nova ação.
-
-### Atualização 1.1.0, 1.2.0 ou 1.3.0 → 1.4.0
-
-1. No Firebase Console, Firestore → Regras, substitua todo o conteúdo pelo arquivo `firestore.rules` desta versão e publique. O bloqueio de compostos também precisa ser aplicado no banco.
-2. Substitua os arquivos do repositório e publique no GitHub Pages (commit e push).
-3. Execute a migração administrativa descrita abaixo. Nenhum nome é apagado automaticamente durante a atualização. A lista inicial de 500 continha 75 nomes compostos.
-4. A opção de carregar as 500 sugestões iniciais continua removida. A lista histórica existe apenas como fixture de teste.
-
-#### Migração única de nomes compostos
-
-Abra o Google Cloud Shell com sua conta administradora do projeto `nosso-filho-9a5a8`. Envie o arquivo `scripts/migrar_nomes_simples.py` ao Cloud Shell (não precisa instalar dependências). Confirme a conta ativa com `gcloud auth list`. Execute:
-
-```bash
-python3 migrar_nomes_simples.py
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\aplicar_v2.ps1 -Repositorio "C:\caminho\nosso-filho"
 ```
 
-O modo padrão é somente leitura. Confira os nomes e a quantidade. Se estiver correto, execute:
+Revise os arquivos no GitHub Desktop. Alternativamente, substitua as pastas `src`, `tests`, `scripts` e copie os demais arquivos novos preservando `.git`; remova os antigos `firebase.json` e `firestore.rules`. Não mantenha os testes ou adaptadores antigos do Firestore no código 2.0.
 
-```bash
-python3 migrar_nomes_simples.py --apply
-```
+Faça commit e push. GitHub Actions publica no **mesmo endereço** do app anterior. Os dois perfis inicialmente entram com Google e veem a tela “Acesso aguardando autorização”.
 
-O script pedirá confirmação digitando o ID do projeto. Ele cria um backup JSON dos registros e índices afetados antes de modificar o banco, e exclui cada nome e seu índice no mesmo commit atômico, com pré-condições de versão. Guarde o backup em local privado, não publique no GitHub. Se algum índice não corresponder ao documento ou houver alteração concorrente, a migração aborta sem excluir pares inconsistentes. Em caso de interrupção, execute a simulação novamente. O administrador precisa ter acesso IAM de leitura e exclusão no Firestore. O script não altera `members` nem os nomes simples.
+## 4. Autorizar pai e mãe e liberar os dados
 
+Em Authentication → Users no Supabase, identifique os UUIDs das **mesmas contas Google** de vocês. Também aparecem na tela de acesso aguardando autorização do app. Abra o arquivo privativo `autorizar_membros.sql` gerado pelo script e substitua `UUID_SUPABASE_DA_MAE` e `UUID_SUPABASE_DO_PAI` pelos UUIDs correspondentes. Revise cuidadosamente a associação. Execute no SQL Editor. As duas contas são vinculadas às identidades Firebase originais; isso resguarda históricos e revisões pendentes. O script só libera a base após conferir a quantidade importada.
 
-### Atualização 1.0.0 → 1.4.0 (banco ainda sem nomes)
+Reabra a aplicação ou aguarde a verificação automática. Confirme no painel o total de nomes, os estados, o histórico, o ranking IBGE e, em cada aparelho, o conteúdo da fila offline. O primeiro acesso precisa ter conexão e autenticação Supabase válida.
 
-1. Confira se não há documentos em `names`. O cadastro de autorização `members` deve ser mantido.
-2. No Firebase Console, Firestore → Regras, substitua todo o conteúdo pelo novo arquivo `firestore.rules` e publique. Confira se a publicação foi aceita. A interface antiga ficará temporariamente impedida de cadastrar nomes.
-3. Mescle os arquivos desta versão no repositório existente (preserve .git e a configuração do GitHub Actions). Faça commit e push para main; aguarde a publicação do site.
-4. Reabra o site. Confirme que aparece v1.4.0. Cadastre um nome de teste e tente cadastrá-lo de novo com outra caixa/acento. Exclua o nome de teste pela aplicação caso deseje.
-5. Clique em Importar nomes e cole sua lista ou selecione um arquivo. Acompanhe o resultado.
+## 5. Fila offline e recuperação
 
-A atualização foi preparada para banco sem nomes. Se houver registros antigos sem `nameKey`, não publique/importe até realizar migração de índices; o aplicativo bloqueia as alterações quando encontra esses registros. Não remova `members`. As regras têm efeito sobre clientes Firebase, não sobre o Console administrativo ou Admin SDK (não utilize esses caminhos para inserir nomes sem transação equivalente).
+- A recuperação automática copia a fila do IndexedDB anterior (mesmo domínio/origem, dispositivo, navegador, projeto e identidade Firebase), sem apagar sua origem. O UUID Supabase é associado à identidade histórica somente após autorização do servidor. A operação é marcada localmente para não copiar de novo após cada login.
+- Identificadores, revisões precisas, datas das avaliações e estados são preservados; decisões já gravadas são reconhecidas pelo identificador e não duplicadas. Decisões concorrentes entram em conflito, sem sobrescrever o banco. As decisões já confirmadas no Firestore são encontradas no histórico importado.
+- É possível exportar e restaurar uma cópia JSON da fila pelo modal de sincronização, com validação de identidade e deduplicação. A primeira lista precisa ser confirmada pelo novo servidor antes de novas ações. Se estiver sem conexão após preparar a base e houver uma sessão/perfil local recuperável, o app usa a lista local. Se a sessão expirar e não puder ser renovada, poderá ser necessário entrar novamente com Google ao se conectar.
+- Se o navegador for limpo, a fila nunca tiver sido salva, o domínio/navegador for diferente ou o perfil for associado incorretamente, a recuperação automática não é possível. Não desinstale o PWA; não use modo anônimo. Não mude de URL de hospedagem durante a migração. Não volte a fazer avaliações no app antigo depois de iniciar a migração.
+- A fila fica no dispositivo até confirmação. O painel distingue pendências e conflitos; só a sincronização envia decisões a outro aparelho. Se houver problemas, mantenha os backups e não restaure o Firebase para escrita sem decidir como conciliar alterações feitas no Supabase.
 
-Pré-requisito: Node.js 22.12+ (recomenda-se a versão 22 LTS).
+## 6. Arquitetura e otimizações
+
+- O PostgreSQL impõe índice único, valida nome simples e limites de campos, papéis e transições. As tabelas têm RLS e acesso direto negado a anon/authenticated. Apenas RPCs autorizadas permitem ler ou alterar. Não é permitido autoconceder papel, alterar histórico ou atribuir outro autor.
+- As escritas são transacionais e serializadas por contador de alterações, garantindo a ordem dos cursores. Exclusões removem o registro/histórico e deixam somente marca por ID para os dispositivos; os indicadores mantêm o comportamento anterior (nenhum histórico de nome excluído).
+- A primeira sincronização é paginada (250 alterações por requisição); depois, apenas registros alterados/excluídos desde o cursor. Atualização automática a cada 15 segundos com a aba visível, ao voltar à internet, retornar ao app ou fazer uma gravação. Sem polling com aba oculta; o outro aparelho pode demorar até o intervalo de consulta. Não usa Realtime/WebSockets nem servidor adicional.
+- O cursor é persistido na base local. Paginação, pesquisa, filtros, indicadores e temas não precisam acessar o servidor. A importação manual aceita grupos atômicos de até 100 nomes, o IBGE preserva lotes de 100 posições.
+- O plano gratuito do Supabase tem outras cotas de armazenamento/transferência e pode pausar por baixa atividade. Não há promessa de disponibilidade permanente nem de consumo ilimitado de recursos. Use backup privado regularmente.
+- Não altere tabelas manualmente pelo Table Editor: gravações administrativas diretas não atualizam o cursor. Use as RPCs da aplicação, ou uma migração SQL planejada e reconcilie os aparelhos.
+
+## Testes locais
 
 ```bash
 npm ci
-npm run dev
 npm test
+npm run test:db
 npm run build
-npm run preview
+npm run dev
 ```
 
-Para usar o Firebase localmente, copie `.env.example` para `.env.local` e preencha `VITE_FIREBASE_CONFIG` com seu JSON. Sem configuração, use a demonstração **Experimentar a demonstração**: alterne entre os papéis Mãe/Pai e teste as aprovações. Os dados de demonstração são temporários e não são gravados no Firestore.
-
-Depois de alterar o código:
-
-```bash
-git add .
-git commit -m "feat: aprimora cadastro de nomes"
-git push
-```
-
-O GitHub Actions instala dependências, executa os testes do domínio, compila e publica automaticamente. Alterações nas regras precisam ser publicadas separadamente no Firebase (Rules → Publish). O fluxo de publicação não altera ou apaga os documentos do banco.
-
-### Teste opcional das regras do banco
-
-Com o JDK 21 ou superior instalado, execute `npm run test:rules`. O comando baixa a CLI do Firebase e executa o emulador **apenas local** com o projeto fictício `demo-nosso-filho`; não usa dados reais. Testa acesso de terceiros, restrição de papéis, sequência de aprovação, alteração indevida, reabertura e o índice de unicidade (concorrência, alteração, exclusão e tentativa de contornar o índice).
-
-Na v1.5.0, os 19 testes unitários, a compilação e os testes de integração no emulador passaram. A nova etapa Em análise foi testada contra tentativas de alteração pelo pai, alterações indevidas de campos e saltos na sequência de aprovação. Os testes anteriores incluem a rejeição de nomes compostos, a separação da carga histórica em 425 nomes simples e 75 compostos e as regras do Firestore no emulador. A migração administrativa foi validada no emulador com registros fictícios, incluindo seleção, consistência de índices, pré-condições, preservação dos nomes simples e reexecução sem exclusões. Para repetir esse teste, execute `python3 tests/migration.integration.py` com o emulador local ativo e FIRESTORE_EMULATOR_HOST definido. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
-
-## 6. Celular e atualizações
-
-Abra o link pelo Chrome do Android e use o botão de instalação ou o menu **Adicionar à tela inicial/Instalar aplicativo**. No Safari do iPhone, use **Compartilhar → Adicionar à Tela de Início**. A PWA guarda apenas os recursos estáticos da interface; a leitura e gravação de dados precisam de internet. O modo demonstração não persiste os nomes. Se uma atualização não aparecer imediatamente, feche e reabra a aplicação conectada à internet.
-
-## Estrutura
-
-- `src/App.tsx` – interface, login, formulários e ações
-- `src/domain.ts` – regras de negócio e filtros
-- `src/data.ts` – sincronização e transações Firebase
-- `src/importNames.ts` – leitura e validação da carga em lote
-- `tests/fixtures/initialNames.ts` – lista histórica exclusiva para testes de importação
-- `src/firebase.ts` – configuração do SDK
-- `src/styles.css` – layout responsivo e temas
-- `firestore.rules` – autorização e validação no banco
-- `firebase.json` – configuração local de regras/emulador
-- `tests/` – testes
-- `.github/workflows/deploy.yml` – CI/CD para Pages
-- `vite.config.ts` – build e PWA
-- `package-lock.json` – dependências reprodutíveis
-
-## Licença
-
-Projeto pessoal sem licença de distribuição definida. Se decidir liberar o código sob MIT ou outra licença, adicione a licença explicitamente. As bibliotecas de terceiros conservam suas respectivas licenças.
-
-### Atualização 1.8.0 — avaliações offline e controle de conflitos
-
-- Publique primeiro as novas regras de `firestore.rules` e depois o app do GitHub Pages. Não é necessária migração dos nomes existentes.
-- Em cada aparelho pessoal, com a lista carregada, toque em **Ativar offline**. Se o cache persistente já estava ativado, a base local será preparada automaticamente quando disponível. O app precisa ter sido aberto com o perfil autorizado e possuir os nomes armazenados para funcionar offline.
-- Aprovar, rejeitar, colocar em análise e reavaliar passam pela fila local persistente (IndexedDB), isolada pelo projeto e UID. Cadastros, edições, exclusões e importações continuam dependentes do servidor.
-- A decisão muda de categoria imediatamente no aparelho. O aviso **Salvo offline neste aparelho · pendente de sincronização** não significa gravação no Firebase. A fila mostra pendências, confirmações e conflitos.
-- Com o aplicativo aberto, conectado e acesso confirmado, a fila é sincronizada automaticamente, uma operação por vez. Em erro de cota, o app espera a próxima janela de renovação (aproximadamente meia-noite do Pacífico) antes de tentar novamente. Se a renovação estiver atrasada nas primeiras horas do dia no Pacífico, o app tenta a cada 15 minutos. Se o navegador suspender o app ou estiver fechado, a sincronização será retomada ao reabrir.
-- Cada operação registra a revisão exata do documento de origem e um identificador único. Uma transação lê a versão atual, valida a transição e grava somente se não houver mudança concorrente. Reenvios não duplicam o histórico. Conflitos não sobrescrevem o servidor: descarte a decisão local e avalie novamente após verificar a situação atual. Um nome com decisão pendente não aceita outra operação até sua resolução.
-- O histórico registra o momento local da avaliação (`performedAt`) e o momento de sincronização (`at`). O painel considera apenas eventos confirmados e atribui a atividade à data da avaliação.
-- Os dados locais permanecem no dispositivo após logout e não são uma cópia de segurança permanente. Não limpe os dados do navegador, desinstale o app ou use modo anônimo enquanto houver pendências. A autorização offline utiliza o último perfil conhecido; eventual revogação só é detectada quando o servidor volta a responder. Na reconexão, as regras do Firestore continuam obrigatórias.
-- A cópia de uma sessão anterior pode estar desatualizada ou incompleta se resultar do cache do SDK. A sincronização confirma as mudanças com o servidor. Não há garantia de execução em segundo plano com o aplicativo fechado.
-
-### Atualização 1.8.1 — gestão diária também offline
-
-- O painel de gestão, acessado pelo ícone de gráfico no topo, abre inicialmente no perfil conectado (Mãe ou Pai); o filtro Casal continua disponível.
-- Totais, indicadores, gráficos de barras empilhadas e detalhamento diário combinam o último histórico confirmado com a fila deste dispositivo, sem consultar o Firebase novamente.
-- As decisões do dia são separadas em sincronizadas, pendentes locais e conflitos. Aprovações, rejeições, nomes em análise e reaberturas entram no dia da decisão. Conflitos são apresentados separadamente e não entram nos totais de atividade.
-- O identificador da operação impede que a mesma decisão seja contabilizada na fila e no histórico. Uma transação já confirmada mantém-se no total confirmado enquanto o snapshot da lista ainda não chega. Para o indicador de nomes únicos analisados, a parcela pendente inclui apenas nomes ainda não analisados naquele dia pelo perfil selecionado; decisões adicionais continuam contadas nos indicadores de aprovação/rejeição.
-- O progresso offline é local ao dispositivo; decisões de outros aparelhos tornam-se visíveis após a sincronização e atualização da lista.
-- Nenhuma mudança nas regras do Firestore ou migração de dados é necessária se as regras da versão 1.8.0 já estiverem publicadas. A fila offline e o cache existentes são preservados na atualização.
+O app em demonstração funciona sem configuração. Para testar a integração real, copie .env.example para .env.local e configure projeto/usuários de teste. Os testes SQL executam PostgreSQL local em PGlite, com uma simulação das identidades auth.uid e dos papéis anon/authenticated. Testam restrições, cursores, operações idempotentes, transições, controle IBGE e importação de uma fixture antiga; não executam contra o projeto real. O login OAuth e o deploy efetivo exigem configurar o Supabase real.

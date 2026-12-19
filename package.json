@@ -1,13 +1,13 @@
 {
   "name": "nosso-filho",
-  "version": "1.8.1",
+  "version": "2.1.0",
   "description": "Aplicação privada para escolha compartilhada do nome do bebê",
   "scripts": {
     "test": "vitest run",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:rules": "npx --yes firebase-tools@15.0.0 emulators:exec --only firestore --project demo-nosso-filho \"node --experimental-strip-types tests/firestore.integration.mjs\""
+    "test:db": "node tests/supabase.integration.mjs && node tests/migration.integration.mjs"
   },
   "keywords": [],
   "author": "",
@@ -15,7 +15,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "firebase": "^13.5.1",
+    "@supabase/supabase-js": "2.120.1",
     "lucide-react": "^1.94.0",
     "papaparse": "^5.7.2",
     "react": "^19.3.1",
@@ -23,12 +23,13 @@
     "read-excel-file": "^9.3.29"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^6.0.0",
+    "@electric-sql/pglite": "^0.3.16",
     "@types/node": "^26.6.12",
     "@types/papaparse": "^5.5.3",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "6.2.9",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vite-plugin-pwa": "^2.0.0",

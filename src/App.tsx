@@ -1,28 +1,27 @@
 import { useState,useEffect,useRef,type ReactNode,type FormEvent } from 'react'
 import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3 } from 'lucide-react'
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
-import { doc,onSnapshot,getDocFromCache } from 'firebase/firestore'
-import { auth,db,provider,trustedCache,configureTrustedCache } from './firebase'
-import { cachedNames,createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup } from './data'
+import type {User} from '@supabase/supabase-js'
+import {auth,db,scopeFor,projectScope,legacyProject,getProfile,loginGoogle,logout as logoutSupabase,type Profile} from './supabase'
+import {createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup,importWriteGroupSize,syncReview,type WriteResult} from './data'
 import { fieldAdditions,canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
 
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 import {ActivityDashboard} from './ActivityDashboard'
-import {importWriteGroupSize,type WriteResult} from './firestoreWrites'
+import {DailyLoveNote} from './DailyLoveNote'
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
-import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,acknowledge,hasReview,overlayReviews,makeReview,quotaError,permissionError,nextQuotaRetry,type Review} from './offline'
-import {syncReview} from './reviewWrites'
-const scopeFor=(uid:string)=>String(db?.app.options.projectId)+':'+uid
+import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,acknowledge,hasReview,overlayReviews,makeReview,migrateLegacyReviews,restoreReviewBackup,quotaError,permissionError,nextQuotaRetry,type Review} from './offline'
+import type {SyncCheckpoint} from './syncCursor'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='1.8.1'
+const VERSION='2.1.0'
+const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
 const errText=(e:unknown)=>{
   const code=typeof e==='object'&&e&&'code' in e?String(e.code):''
-  if(code==='resource-exhausted'||(e instanceof Error&&/quota exceeded|resource.exhausted/i.test(e.message)))return 'Cota do Firebase atingida. Se for o limite diário, aguarde a renovação (aprox. meia-noite no horário do Pacífico). Não insista na importação agora.'
-  const map:Record<string,string>={'auth/popup-blocked':'Permita as janelas de login no navegador e tente novamente.','auth/popup-closed-by-user':'Login cancelado. Tente novamente.','auth/unauthorized-domain':'Autorize este domínio no Firebase Authentication.','permission-denied':'Acesso negado. Confira seu perfil e as regras do Firestore.','unavailable':'Banco indisponível. Verifique a internet.'}
+  if(quotaError(e))return 'Limitação temporária do Supabase. Aguarde a próxima tentativa; as avaliações locais serão preservadas.'
+  const map:Record<string,string>={'42501':'Acesso negado. Confira o perfil autorizado no Supabase.','23505':'Esse nome já está cadastrado.','55000':'A migração ainda não foi liberada.','23514':'Verifique se o nome é simples e os campos são válidos.'}
   return map[code]||(e instanceof Error?e.message:'Não foi possível concluir a operação.')
 }
 function Modal({title,children,close,wide=false}:{title:string;children:ReactNode;close:()=>void;wide?:boolean}){
@@ -33,88 +32,114 @@ function Modal({title,children,close,wide=false}:{title:string;children:ReactNod
 type InstallEvent=Event&{prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>}
 export default function App(){
   const [theme,setTheme]=useState(()=>localStorage.getItem('nf-theme')==='light'?'light':'dark')
-  const [user,setUser]=useState<User|null>(null),[role,setRole]=useState<Role|null>(null)
+  const [user,setUser]=useState<Pick<User,'id'|'email'>|null>(null),[role,setRole]=useState<Role|null>(null),[identity,setIdentity]=useState('')
+  const authId=useRef(''),lastAccountKey='nf-supabase-last:'+projectScope
+  const profileCache=(id:string)=>'nf-supabase-profile:'+scopeFor(id)
   const [loading,setLoading]=useState(!!auth),[checking,setChecking]=useState(false)
+  const [profileDenied,setProfileDenied]=useState(false)
   const [memberVerified,setMemberVerified]=useState(false),[quotaUntil,setQuotaUntil]=useState(0),[memberRetry,setMemberRetry]=useState(0)
   function pauseQuota(uid:string){const until=nextQuotaRetry();localStorage.setItem(quotaKey(uid),String(until));setQuotaUntil(until);setMemberVerified(false)}
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false)
   const [demo,setDemo]=useState(false),[demoRole,setDemoRole]=useState<Role>('mother')
   const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false),[cacheOpen,setCacheOpen]=useState(false),[managementOpen,setManagementOpen]=useState(false)
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nf-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#101c22':'#f4f6f2')},[theme])
-  useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,u=>{setUser(u);setRole(null);setMemberVerified(false);setQuotaUntil(u?Number(localStorage.getItem(quotaKey(u.uid))||0):0);setChecking(!!u);setLoading(false);setError('');setCopied(false)},e=>{setError(errText(e));setLoading(false)})},[])
+  useEffect(()=>{
+    if(!auth)return
+    let active=true
+    const {data:{subscription}}=auth.onAuthStateChange((event,session)=>{
+      if(!active)return
+      let u:Pick<User,'id'|'email'>|null=session?.user??null
+      // Se a sessão não for recuperável sem internet, somente o último perfil
+      // com cópia local autorizada será exibido, sem acesso remoto.
+      if(event==='INITIAL_SESSION'&&!u&&!navigator.onLine){
+        try{const cached=JSON.parse(localStorage.getItem(lastAccountKey)||'null');if(cached?.id)u=cached}catch{}
+      }
+      if(event==='SIGNED_OUT')localStorage.removeItem(lastAccountKey)
+      if(authId.current!==(u?.id??'')){
+        authId.current=u?.id??'';setUser(u);setRole(null);setIdentity('');setProfileDenied(false);setMemberVerified(false);setQuotaUntil(0);setChecking(!!u);setError('');setCopied(false)
+      }
+      setLoading(false)
+    })
+    return()=>{active=false;subscription.unsubscribe()}
+  },[])
   useEffect(()=>{
     if(!user||!db)return
-    let active=true,serverResponded=false
-    const d=db,uid=user.uid,scope=scopeFor(uid)
-    void (async()=>{
+    let active=true,running=false,serverResponded=false
+    const id=user.id,cache=profileCache(id)
+    void (async()=>{try{
+      const p=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
+      if(p&&p.ready&&(p.role==='mother'||p.role==='father')){
+        const base=await loadBase(scopeFor(p.identity))
+        if(active&&!serverResponded&&base?.role===p.role){setIdentity(p.identity);setRole(p.role);setChecking(false)}
+      }
+    }catch{/* Sem base autorizada neste aparelho. */}})()
+    async function verify(){
+      if(!active||running||!navigator.onLine||document.visibilityState!=='visible'){if(active&&!navigator.onLine)setChecking(false);return}
+      running=true
       try{
-        const base=await loadBase(scope)
-        let r=base?.role
-        if(!r&&trustedCache){const snap=await getDocFromCache(doc(d,'members',uid));const cached=snap.data()?.role;if(cached==='mother'||cached==='father')r=cached}
-        if(active&&!serverResponded&&r){setRole(r);setChecking(false)}
-      }catch{/* Sem perfil local autorizado. */}
-    })()
-    if(quotaUntil>Date.now()){setMemberVerified(false);setChecking(false);return()=>{active=false}}
-    let timeout:ReturnType<typeof setTimeout>|undefined
-    const unsub=onSnapshot(doc(d,'members',uid),{includeMetadataChanges:true},snap=>{
-      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){setMemberVerified(false);return}
-      serverResponded=true;const r=snap.data()?.role
-      setRole(r==='mother'||r==='father'?r:null);setMemberVerified(r==='mother'||r==='father');setChecking(false);setError('')
-      if(r!=='mother'&&r!=='father')void clearBase(scope).catch(()=>{})
-    },e=>{
-      setMemberVerified(false);setChecking(false)
-      if(permissionError(e)){serverResponded=true;setRole(null);void clearBase(scope).catch(()=>{})}
-      else if(quotaError(e))pauseQuota(uid)
-      else timeout=setTimeout(()=>setMemberRetry(n=>n+1),60000)
-      setError(errText(e))
-    })
-    return()=>{active=false;unsub();if(timeout)clearTimeout(timeout)}
-  },[user,quotaUntil,memberRetry])
+        const p=await getProfile()
+        if(!active)return
+        serverResponded=true
+        if(!p){
+          const old=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
+          if(old?.identity)void clearBase(scopeFor(old.identity)).catch(()=>{})
+          localStorage.removeItem(cache);setRole(null);setIdentity('');setMemberVerified(false);setProfileDenied(true);setChecking(false);return
+        }
+        if(!p.ready){setRole(null);setIdentity('');setMemberVerified(false);setProfileDenied(false);setChecking(false);setError('A migração ainda não foi liberada no Supabase. O banco anterior e seus dados locais permanecem intactos.');return}
+        if(p.role!=='mother'&&p.role!=='father')throw new Error('Perfil inválido.')
+        // O novo servidor confirma a identidade histórica antes de acessar a fila antiga.
+        const scope=scopeFor(p.identity)
+        const imported=await migrateLegacyReviews(scope,legacyProject+':'+p.identity,p.identity,p.role)
+        if(!active)return
+        if(imported>0)localStorage.setItem(offlineConsent(scope),'on')
+        localStorage.setItem(cache,JSON.stringify(p));localStorage.setItem(lastAccountKey,JSON.stringify({id:user!.id,email:user!.email}));setIdentity(p.identity);setRole(p.role);setProfileDenied(false);setMemberVerified(true);setChecking(false)
+        setQuotaUntil(Number(localStorage.getItem(quotaKey(p.identity))||0));setError('')
+      }catch(e){if(active){setMemberVerified(false);setChecking(false);setError(errText(e))}}
+      finally{running=false}
+    }
+    const wake=()=>void verify()
+    const timer=setInterval(wake,60000);window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake);void verify()
+    return()=>{active=false;clearInterval(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake)}
+  },[user,memberRetry])
   useEffect(()=>{
-    if(!user)return
-    const refresh=()=>{if(quotaUntil&&Date.now()>=quotaUntil){localStorage.removeItem(quotaKey(user.uid));setQuotaUntil(0);setMemberRetry(n=>n+1);setError('')}}
-    const timer=window.setInterval(refresh,15000)
-    const storage=(e:StorageEvent)=>{if(e.key===quotaKey(user.uid)){setQuotaUntil(Number(e.newValue||0));setMemberVerified(false)}}
-    window.addEventListener('storage',storage);window.addEventListener('online',refresh);document.addEventListener('visibilitychange',refresh)
-    refresh()
-    return()=>{clearInterval(timer);window.removeEventListener('storage',storage);window.removeEventListener('online',refresh);document.removeEventListener('visibilitychange',refresh)}
-  },[user,quotaUntil])
+    if(!identity)return
+    const refresh=()=>{if(quotaUntil&&Date.now()>=quotaUntil){localStorage.removeItem(quotaKey(identity));setQuotaUntil(0);setMemberRetry(n=>n+1);setError('')}}
+    const timer=setInterval(refresh,15000)
+    window.addEventListener('online',refresh);document.addEventListener('visibilitychange',refresh);refresh()
+    return()=>{clearInterval(timer);window.removeEventListener('online',refresh);document.removeEventListener('visibilitychange',refresh)}
+  },[identity,quotaUntil])
   useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
-  async function login(){if(!auth)return;setBusy(true);setError('');try{await signInWithPopup(auth,provider)}catch(e){setError(errText(e))}finally{setBusy(false)}}
-  async function logout(){setManagementOpen(false);try{if(demo)setDemo(false);else if(auth)await signOut(auth)}catch(e){setError(errText(e))}}
+  async function login(){if(!auth)return;setBusy(true);setError('');try{await loginGoogle()}catch(e){setError(errText(e))}finally{setBusy(false)}}
+  async function logout(){setManagementOpen(false);try{if(demo)setDemo(false);else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');authId.current=''}}catch(e){setError(errText(e))}}
   async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
   const activeRole=demo?demoRole:role
   return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
-  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>user&&pauseQuota(user.uid)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)}/>:
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
-  {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Firebase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>Acesso aguardando autorização</b><p>Peça ao administrador para cadastrar seu UID na coleção members do Firestore.</p></div></div><div className="uid"><code>{user.uid}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.uid);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
+  {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Supabase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>{quotaUntil>Date.now()?'Limitação temporária do Supabase':profileDenied?'Acesso aguardando autorização':'Aguardando conexão com o Supabase'}</b><p>{quotaUntil>Date.now()?'Não foi possível consultar o perfil e não há uma base offline acessível. A próxima tentativa será '+date(quotaUntil)+'. Não recadastre o usuário.':profileDenied?'Peça ao administrador para vincular seu UUID ao perfil autorizado no Supabase.':'A autorização ainda não pôde ser confirmada. Aguarde a conexão; se a base offline já foi preparada, ela será recuperada.'}</p></div></div><div className="uid"><code>{user.id}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.id);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
-  {cacheOpen&&<CacheSettings uid={user?.uid} close={()=>setCacheOpen(false)}/>}
-  <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Economia de leituras</button></>}</footer></>
+  {cacheOpen&&<CacheSettings uid={identity||undefined} close={()=>setCacheOpen(false)}/>}
+  <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Armazenamento offline</button></>}</footer></>
 }
 function CacheSettings({close,uid}:{close:()=>void;uid?:string}){
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reloadRequired,setReloadRequired]=useState(false)
-  async function configure(enable:boolean){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function clear(){
+    if(!uid)return
     setBusy(true);setError('')
     try{
-      if(!enable&&uid){
-        const q=await loadQueue(scopeFor(uid))
-        if(q.length){setError('Existem avaliações na fila local. Resolva todas antes de limpar o cache.');setBusy(false);return}
-        await clearBase(scopeFor(uid))
-      }
-      await configureTrustedCache(enable);window.location.reload()
-    }
-    catch{setError(enable?'Não foi possível ativar a preferência neste navegador.':'Não foi possível limpar o cache. Feche as outras abas do Nosso Filho e tente novamente. Se recarregar sem limpar, os dados já armazenados podem permanecer no navegador.');setReloadRequired(!enable);setBusy(false)}
+      const q=await loadQueue(scopeFor(uid))
+      if(q.length)throw new Error('Existem avaliações na fila local. Resolva todas antes de limpar o cache.')
+      await clearBase(scopeFor(uid));localStorage.removeItem(offlineConsent(scopeFor(uid)));window.location.reload()
+    }catch(e){setError(errText(e));setBusy(false)}
   }
-  return <Modal title="Economia de leituras" close={()=>{if(!busy&&!reloadRequired)close()}}>
-    <p>Cache persistente: <b>{trustedCache?'habilitado neste dispositivo':'desabilitado'}</b>. Em um dispositivo pessoal, o cache do Firebase pode reaproveitar dados entre abas e reconexões recentes.</p>
-    <p>Os nomes e avaliações podem permanecer no armazenamento local mesmo após sair. Só ative em aparelho ou navegador de confiança. A autorização é verificada no servidor ao reconectar. Sem conexão, o último perfil autorizado permite acessar a cópia local.</p>
-    <p>Limpar o cache também desativa a base offline desta conta, se não houver pendências. O cache não elimina todas as leituras; uma desconexão prolongada pode exigir nova consulta. Alterar esta opção recarrega o app.</p>
+  return <Modal title="Armazenamento offline" close={()=>{if(!busy)close()}}>
+    <p>A lista confirmada fica no aparelho quando o modo offline é ativado. A sincronização consulta somente alterações posteriores.</p>
+    <p>Os nomes e avaliações podem permanecer neste dispositivo após sair. Use apenas em aparelho pessoal. Não limpe os dados enquanto houver decisões pendentes.</p>
+    <p>A fila da versão Firebase é preservada separadamente para recuperação. Limpar o cache atual não apaga essa fila anterior.</p>
     {error&&<p className="form-error" role="alert">{error}</p>}
-    {!trustedCache&&!reloadRequired&&<button className="primary full" disabled={busy} onClick={()=>void configure(true)}>Ativar neste dispositivo pessoal</button>}
-    <div className="modal-actions cache-actions"><button className="secondary" disabled={busy} onClick={()=>void configure(false)}>{trustedCache?'Desativar e limpar cache':'Limpar cache local'}</button>{reloadRequired?<button className="secondary" onClick={()=>window.location.reload()}>Recarregar</button>:<button className="secondary" disabled={busy} onClick={close}>Fechar</button>}</div>
+    <div className="modal-actions"><button className="secondary" disabled={busy||!uid} onClick={()=>void clear()}>Limpar cache atual</button><button className="secondary" disabled={busy} onClick={close}>Fechar</button></div>
   </Modal>
 }
 function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void}){
@@ -126,10 +151,12 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;localReview?:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
-  const [connectionAttempt,setConnectionAttempt]=useState(0),[connectionFailed,setConnectionFailed]=useState(false)
+  const [connectionAttempt,setConnectionAttempt]=useState(0),[connectionFailed,setConnectionFailed]=useState(false),[permissionBlocked,setPermissionBlocked]=useState(false)
   const scope=scopeFor(uid)
   const [offlineEnabled,setOfflineEnabled]=useState(false),[baseAvailable,setBaseAvailable]=useState(false),[queue,setQueue]=useState<Review[]>([]),[queueOpen,setQueueOpen]=useState(false)
   const [syncing,setSyncing]=useState(false),[syncRetry,setSyncRetry]=useState(0)
+  const [localLoaded,setLocalLoaded]=useState(demo),[checkpoint,setCheckpoint]=useState<SyncCheckpoint|undefined>()
+  const checkpointRef=useRef<SyncCheckpoint|undefined>(undefined),forceFull=useRef(false)
   const owner=useRef(crypto.randomUUID()),namesRef=useRef<NameRecord[]>([]),serverLoaded=useRef(false),syncRunning=useRef(false)
   const paused=quotaUntil>Date.now()
   useEffect(()=>{
@@ -139,12 +166,9 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       const pending=await loadQueue(scope),base=await loadBase(scope)
       if(!active)return
       setQueue(pending)
-      if(base&&base.role===role){setOfflineEnabled(true);setBaseAvailable(true);if(!serverLoaded.current){namesRef.current=base.names;setNames(base.names);setLoading(false)}}
-      else if(trustedCache){
-        setOfflineEnabled(true)
-        if(!serverLoaded.current){const cached=await cachedNames();if(active&&!serverLoaded.current&&cached.length){namesRef.current=cached;setNames(cached);setBaseAvailable(true);setLoading(false);await saveBase(scope,{names:cached,role,savedAt:Date.now()})}}
-      }
-    }catch(e){if(active)setError('Não foi possível acessar o armazenamento offline: '+errText(e))}})()
+      if(base&&base.role===role){setOfflineEnabled(true);setBaseAvailable(true);if(!serverLoaded.current){namesRef.current=base.names;checkpointRef.current=base.checkpoint;setCheckpoint(base.checkpoint);setNames(base.names);setLoading(false)}}
+      else if(pending.length||localStorage.getItem(offlineConsent(scope))==='on'){setOfflineEnabled(true)}
+    }catch(e){if(active)setError('Não foi possível acessar o armazenamento offline: '+errText(e))}finally{if(active)setLocalLoaded(true)}})()
     const refresh=(e:StorageEvent)=>{if(e.key==='nf-queue-change:'+scope)void loadQueue(scope).then(q=>{if(active)setQueue(q)}).catch(()=>{})}
     window.addEventListener('storage',refresh)
     return()=>{active=false;window.removeEventListener('storage',refresh)}
@@ -152,45 +176,46 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   useEffect(()=>{
     if(demo)return
     setDataReady(false)
+    if(!localLoaded)return
     if(paused||!memberVerified){setLoading(false);return}
-    setConnectionFailed(false)
-    return watchNames((changes,replace)=>{
-      const updated=applyNameUpdates(replace?[]:namesRef.current,changes)
-      namesRef.current=updated;serverLoaded.current=true
-      setNames(updated);setLoading(false);setDataReady(true);setConnectionFailed(false);setBaseAvailable(true)
-    },e=>{setError(errText(e));setConnectionFailed(true);setDataReady(false);setLoading(false);if(quotaError(e))pauseQuota();else if(permissionError(e)){namesRef.current=[];serverLoaded.current=false;setNames([]);setBaseAvailable(false);setOfflineEnabled(false);void clearBase(scope).catch(()=>{})}},
+    setConnectionFailed(false);setPermissionBlocked(false)
+    const full=forceFull.current;forceFull.current=false
+    return watchNames(checkpointRef.current,full,(changes,replace,nextCheckpoint)=>{
+      const updated=replace||changes.length?applyNameUpdates(replace?[]:namesRef.current,changes):namesRef.current
+      namesRef.current=updated;checkpointRef.current=nextCheckpoint;serverLoaded.current=true
+      setCheckpoint(nextCheckpoint);setNames(updated);setLoading(false);setDataReady(true);setConnectionFailed(false);setBaseAvailable(true)
+    },e=>{setError(errText(e));setConnectionFailed(true);setDataReady(false);setLoading(false);if(quotaError(e))pauseQuota();else if(permissionError(e))setPermissionBlocked(true)},
     ()=>{setDataReady(false);setLoading(false)})
-  },[demo,connectionAttempt,memberVerified,paused])
+  },[demo,connectionAttempt,memberVerified,paused,localLoaded])
   useEffect(()=>{
     if(!demo&&offlineEnabled&&dataReady&&serverLoaded.current){
-      void saveBase(scope,{role,names,savedAt:Date.now()}).catch(e=>setError('Não foi possível atualizar a base offline: '+errText(e)))
+      void saveBase(scope,{role,names,savedAt:Date.now(),checkpoint}).catch(e=>setError('Não foi possível atualizar a base offline: '+errText(e)))
     }
-  },[demo,offlineEnabled,dataReady,names,role,scope])
+  },[demo,offlineEnabled,dataReady,names,role,scope,checkpoint])
   async function enableOffline(){
     try{
-      if(!baseAvailable&&!serverLoaded.current)throw new Error('Carregue a lista de nomes antes de ativar o modo offline.')
-      await saveBase(scope,{role,names:namesRef.current,savedAt:Date.now()})
-      setOfflineEnabled(true);setBaseAvailable(true);void navigator.storage?.persist?.().catch(()=>{});setSuccess('Modo offline preparado neste dispositivo.')
+      if(baseAvailable||serverLoaded.current)await saveBase(scope,{role,names:namesRef.current,savedAt:Date.now(),checkpoint:checkpointRef.current})
+      localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);void navigator.storage?.persist?.().catch(()=>{})
+      setSuccess(baseAvailable||serverLoaded.current?'Modo offline preparado neste dispositivo.':'Modo offline autorizado. A base será preparada assim que a lista for carregada.')
     }catch(e){setError(errText(e))}
   }
   useEffect(()=>{
     if(demo)return
-    const wake=()=>{if(navigator.onLine&&document.visibilityState==='visible'){setSyncRetry(n=>n+1);if(connectionFailed&&!paused)setConnectionAttempt(n=>n+1)}}
+    const wake=()=>{if(navigator.onLine&&document.visibilityState==='visible'){setSyncRetry(n=>n+1);if(connectionFailed&&!paused&&!permissionBlocked)setConnectionAttempt(n=>n+1)}}
     const timer=setInterval(wake,60000)
     window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake)
     return()=>{clearInterval(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake)}
-  },[demo,connectionFailed,paused])
+  },[demo,connectionFailed,paused,permissionBlocked])
   useEffect(()=>{
     if(demo||!memberVerified||!dataReady||paused||!navigator.onLine||!db)return
     const confirmed=queue.filter(r=>hasReview(names.find(n=>n.id===r.nameId),r)||r.state==='committed'&&!names.some(n=>n.id===r.nameId)).map(r=>r.id)
     if(confirmed.length){
       // Não remova a decisão persistida antes de salvar a versão confirmada no aparelho.
-      void saveBase(scope,{role,names,savedAt:Date.now()}).then(()=>acknowledge(scope,confirmed)).then(setQueue).catch(e=>setError(errText(e)))
+      void saveBase(scope,{role,names,savedAt:Date.now(),checkpoint}).then(()=>acknowledge(scope,confirmed)).then(setQueue).catch(e=>setError(errText(e)))
     }
-  },[queue,names,memberVerified,dataReady,paused,demo,scope,role])
+  },[queue,names,memberVerified,dataReady,paused,demo,scope,role,checkpoint])
   useEffect(()=>{
     if(demo||!offlineEnabled||!memberVerified||!dataReady||paused||!db||!navigator.onLine||syncRunning.current||!queue.some(r=>r.state==='pending'&&(!r.lease||r.lease<Date.now())))return
-    const database=db
     let stopped=false
     const timer=setTimeout(async()=>{
       if(syncRunning.current)return
@@ -200,13 +225,13 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
         entry=await claim(scope,owner.current)
         if(entry&&stopped){await settle(scope,entry.id,owner.current,'pending')}
         else if(entry){
-          const outcome=await syncReview(database,entry,uid,role)
+          const outcome=await syncReview(entry,uid,role)
           await settle(scope,entry.id,owner.current,outcome.state,outcome.reason)
         }
       }catch(e){
         if(entry)await settle(scope,entry.id,owner.current,'pending').catch(()=>{})
         if(quotaError(e))pauseQuota()
-        else {setError('Avaliação mantida no aparelho. '+errText(e));setConnectionFailed(true)}
+        else {setError('Avaliação mantida no aparelho. '+errText(e))}
         // Evita uma sequência de tentativas em caso de falha.
         await new Promise(resolve=>setTimeout(resolve,60000))
       }finally{
@@ -250,7 +275,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       if(names.some(n=>n.id!==(editing==='new'?null:editing?.id)&&nameKey(n.name)===nameKey(data.name)))throw new Error('Esse nome já está cadastrado.')
       if(editing==='new'){
         if(demo){const now=Date.now();setNames(old=>[...old,{...data,nameKey:nameKey(data.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now,fieldsAdded:fieldAdditions({},data)}]}])}else await createName(data,uid,role)
-      }else if(editing){if(demo)applyLocal(editing,'edited',data);else await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data)}
+      }else if(editing){if(demo)applyLocal(editing,'edited',data);else await mutateName(editing.id,editing.status,editing.revision,'edited',uid,role,data)}
     },editing==='new'?'Nome cadastrado em Não analisados.':'Nome salvo.')
     if(ok)setEditing(null)
   }
@@ -258,10 +283,10 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     setError('')
     const description=action==='defer'?'O nome ficará em análise até a mãe decidir se aprova ou rejeita.':action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
     const labels={defer:'Colocar em análise',approve:'Aprovar',reject:'Rejeitar',reopen:'Reavaliar'}
-    setConfirm({title:labels[action]+' '+n.name+'?',description:description+(offlineEnabled?' A decisão será salva neste aparelho e sincronizada automaticamente.':''),label:labels[action],danger:action==='reject',localReview:!demo&&offlineEnabled,run:async()=>{if(demo)applyLocal(n,action);else if(offlineEnabled){const entry=makeReview(n,uid,role,action);setQueue(await enqueue(scope,entry))}else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
+    setConfirm({title:labels[action]+' '+n.name+'?',description:description+(offlineEnabled?' A decisão será salva neste aparelho e sincronizada automaticamente.':''),label:labels[action],danger:action==='reject',localReview:!demo&&offlineEnabled,run:async()=>{if(demo)applyLocal(n,action);else if(offlineEnabled){const entry=makeReview(n,uid,role,action);setQueue(await enqueue(scope,entry))}else await mutateName(n.id,n.status,n.revision,action,uid,role)}})
   }
   function remove(n:NameRecord){
-    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.updatedAt);else setNames(old=>old.filter(x=>x.id!==n.id))}})
+    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.revision);else setNames(old=>old.filter(x=>x.id!==n.id))}})
   }
   function exportCSV(){
     const escape=(value:string)=>'"'+(/^[\s]*[=+\-@\t\r\n]/.test(value)?"'"+value:value).replaceAll('"','""')+'"'
@@ -280,15 +305,18 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   return <main className="workspace">
     {demo&&<div className="demo"><div><b>Modo demonstração</b><small>Dados temporários, sem sincronização.</small></div><div className="switch"><button className={role==='mother'?'selected':''} onClick={()=>switchRole('mother')}>Mãe</button><button className={role==='father'?'selected':''} onClick={()=>switchRole('father')}>Pai</button></div></div>}
     <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen('text')}}><Upload size={18}/> Importar nomes</button><button className="secondary" disabled={blocked||demo} onClick={()=>{setError('');setImportOpen('ibge')}}><Download size={18}/> Sincronizar IBGE</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
+    <DailyLoveNote role={role} demo={demo}/>
     {!demo&&<div className={'offline-panel '+(paused||!dataReady?'offline-wait':'')} role="status">
-      <div><b>{paused?(offlineEnabled?'Cota atingida · modo offline':'Cota atingida'):!dataReady?'Sem confirmação do servidor':syncing?'Sincronizando avaliações…':'Conectado ao Firebase'}</b>
-      <small>{offlineEnabled?'Modo offline ativado neste aparelho.':'Ative em um aparelho pessoal para continuar avaliando sem conexão ou cota.'}</small>
+      <div><b>{paused?(offlineEnabled?'Limitação temporária · modo offline':'Limitação temporária'):!dataReady?'Sem confirmação do servidor':syncing?'Sincronizando avaliações…':'Conectado ao Supabase'}</b>
+      <small>{offlineEnabled?(baseAvailable?'Modo offline ativado neste aparelho.':'Modo offline autorizado · aguardando primeira carga.'):'Ative em um aparelho pessoal para continuar avaliando sem conexão ou cota.'}</small>
+      {checkpoint&&<small>Última sincronização: {date(checkpoint.lastSyncAt)} · sincronização incremental disponível.</small>}
       {paused&&<small>Nova tentativa automática: {date(quotaUntil)}.</small>}
       {offlineEnabled&&!dataReady&&baseAvailable&&<small>Lista local: pode estar desatualizada até a reconexão.</small>}
       {offlineEnabled&&!baseAvailable&&<small>Carregue os nomes uma vez para preparar a base local.</small>}
       {offlineEnabled&&<small>{queue.filter(r=>r.state==='pending').length} pendentes · {queue.filter(r=>r.state==='conflict').length} conflitos · {queue.filter(r=>r.state==='committed').length} aguardando confirmação da lista</small>}</div>
-      <div className="offline-actions">{!offlineEnabled&&baseAvailable&&<button className="secondary" onClick={()=>{if(window.confirm('Ativar modo offline neste aparelho pessoal? Os nomes e avaliações permanecerão no armazenamento local, mesmo após sair.'))void enableOffline()}}>Ativar offline</button>}
+      <div className="offline-actions">{!offlineEnabled&&localLoaded&&<button className="secondary" onClick={()=>{if(window.confirm('Ativar modo offline neste aparelho pessoal? Os nomes e avaliações permanecerão no armazenamento local, mesmo após sair.'))void enableOffline()}}>Ativar offline</button>}
       {(offlineEnabled||queue.length>0)&&<button className="secondary" onClick={()=>setQueueOpen(true)}>Fila de sincronização</button>}
+      {memberVerified&&!paused&&offlineEnabled&&<button className="secondary" onClick={()=>{if(window.confirm('Reconciliar toda a lista? Esta operação consulta novamente todos os nomes no Supabase.')){forceFull.current=true;setConnectionAttempt(n=>n+1)}}}>Reconciliar lista</button>}
       {connectionFailed&&!paused&&<button className="secondary" onClick={()=>{setConnectionAttempt(n=>n+1);setSyncRetry(n=>n+1)}}>Reconectar</button>}</div>
     </div>}
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
@@ -304,7 +332,9 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
     {queueOpen&&<Modal title="Fila de sincronização" close={()=>setQueueOpen(false)} wide>
-      <p>As avaliações locais não são definitivas até o Firebase confirmar. Uma mudança concorrente é preservada e precisa ser revisada. Não limpe os dados do navegador enquanto houver pendências.</p>
+      <button className="secondary full" onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,identity:uid,role,reviews:queue},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='avaliacoes-offline-nosso-filho.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}><Download size={16}/> Exportar fila local (backup)</button>
+      <label>Restaurar backup da fila<input type="file" accept=".json,application/json" disabled={syncing} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;try{if(file.size>5000000)throw new Error('Arquivo muito grande.');if(!window.confirm('Recuperar as avaliações deste backup? Decisões repetidas serão ignoradas e conflitos serão preservados.'))return;setQueue(await restoreReviewBackup(scope,JSON.parse(await file.text()),uid,role));localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);setSuccess('Backup da fila recuperado.');}catch(e){setError(errText(e))}}}/></label>
+      <p>As avaliações locais não são definitivas até o Supabase confirmar. Uma mudança concorrente é preservada e precisa ser revisada. Não limpe os dados do navegador enquanto houver pendências.</p>
       {!queue.length&&<div className="message success"><CheckCheck size={18}/> Nenhuma avaliação pendente ou em conflito.</div>}
       {queue.map(r=><div key={r.id} className="offline-entry"><b>{r.name} · {statuses[r.to]}</b><small>{date(r.performedAt)} · {r.state==='conflict'?'Conflito':r.state==='committed'?'Sincronizado; aguardando lista':'Salvo localmente'}</small>{r.reason&&<small>{r.reason}</small>}
       {r.state==='conflict'&&<small>Situação atual: {names.find(n=>n.id===r.nameId)?statuses[names.find(n=>n.id===r.nameId)!.status]:'Nome ausente na última lista'}.</small>}
@@ -416,7 +446,7 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close,dataReady}:
       {mode==='text'&&<><label>Lista de nomes<textarea className="import-text" aria-label="Lista de nomes" rows={7} spellCheck={false} maxLength={1000000} value={textList} placeholder={'Francisco\nMiguel\nJoão\nGabriel'} onChange={e=>{setTextList(e.target.value);setPlan(null);setError('')}}/></label><small>Um nome por linha, ou separe por vírgula ou ponto e vírgula. Nomes compostos ou com caracteres inválidos serão ignorados. Até 5.000 nomes por lista.</small><button className="secondary full" disabled={!textList.trim()||running||reading} onClick={analyzeText}><Check size={18}/> Analisar lista</button></>}
       {mode==='file'&&<><label>Selecione um arquivo Excel (.xlsx) ou CSV<input type="file" accept=".csv,.xlsx" disabled={running||reading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void fileSelected(file)}}/></label><small>Colunas: Nome (obrigatória), Significado, Origem e Observações. Apenas nomes simples serão importados.</small></>}
       {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até {ibgeBatchSize.toLocaleString('pt-BR')} posições por lote, sempre continuando da última posição concluída.</p>
-      {demo?<small>O controle de ingestão exige uma conta autorizada no Firebase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confirme a publicação das regras desta versão.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
+      {demo?<small>O controle de ingestão exige uma conta autorizada no Supabase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confira a configuração SQL e o perfil autorizado.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
       <IbgeIngestionPanel ingestion={ingestion}/>
       {!ingestion.finished&&<button className="secondary full" disabled={reading||running||!dataReady} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}
       <small>Nomes registrados por homens podem incluir nomes unissex. A fonte pode fornecer grafias sem acentos.</small>

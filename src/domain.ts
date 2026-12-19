@@ -31,7 +31,7 @@ export const eventLabels: Record<Action,string> = {
   created:'Cadastrou', defer:'Colocou em análise', edited:'Editou', approve:'Aprovou', reject:'Rejeitou', reopen:'Reabriu a avaliação'
 }
 export const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ')
-// Deve permanecer equivalente a canonicalName() em firestore.rules.
+// Deve permanecer equivalente à função nf_key do PostgreSQL.
 export const cleanName = (s: string) => s.normalize('NFC').replace(/’/g,"'").trim().replace(/\s+/g,' ')
 export const nameKey = (s: string) => cleanName(s).toLowerCase()
   .replace(/[àáâãäå]/g,'a').replace(/[èéêë]/g,'e').replace(/[ìíîï]/g,'i')

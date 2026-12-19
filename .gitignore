@@ -14,3 +14,8 @@ service-account*.json
 
 backup-nomes-compostos-*.json
 __pycache__/
+
+backup-nosso-filho-*/
+backup-firebase.json
+importar_supabase.sql
+autorizar_membros.sql

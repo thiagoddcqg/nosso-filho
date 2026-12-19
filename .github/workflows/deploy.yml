@@ -19,11 +19,20 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Validar configuração pública
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          node -e 'const u=process.env.SUPABASE_URL||""; const k=process.env.SUPABASE_PUBLISHABLE_KEY||""; if(!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(u)||!k.startsWith("sb_publishable_")){console.error("Configure SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY (chave publicável).");process.exit(1)}'
       - run: npm ci
       - run: npm test
+      - run: npm run test:db
       - run: npm run build
         env:
-          VITE_FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          VITE_LEGACY_FIREBASE_PROJECT: ${{ vars.LEGACY_FIREBASE_PROJECT }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

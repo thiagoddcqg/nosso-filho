@@ -1,0 +1,20 @@
+// OPCIONAL. Use somente durante o corte final de migração, após registrar as decisões
+// locais e fechar ambos os apps antigos. Preserve suas regras 1.8.x para contingência.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function member() {
+      return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+       && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['mother','father'];
+    }
+    match /members/{uid} { allow get: if signedIn() && request.auth.uid == uid; }
+    match /names/{id} { allow read: if member(); }
+    match /nameKeys/{id} { allow get: if member(); }
+    match /ingestions/{id} { allow get: if member(); }
+    match /deletedNames/{id} { allow read: if member(); }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
