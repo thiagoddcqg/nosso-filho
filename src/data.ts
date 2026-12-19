@@ -1,4 +1,4 @@
-import { collection, doc, onSnapshot, runTransaction, serverTimestamp, Timestamp, type DocumentData } from 'firebase/firestore'
+import { collection, doc, onSnapshot, getDocsFromCache, runTransaction, serverTimestamp, Timestamp, type DocumentData } from 'firebase/firestore'
 import { db } from './firebase'
 import {createNamesGroup} from './firestoreWrites'
 import {confirmedSnapshotMode} from './confirmedSnapshots'
@@ -8,11 +8,13 @@ const database = () => {
   return db
 }
 const time = (v: unknown): number => v instanceof Timestamp ? v.toMillis() : 0
+export const revisionOf=(v:unknown)=>v instanceof Timestamp?v.seconds+':'+v.nanoseconds:''
 function decode(id: string, data: DocumentData): NameRecord {
   return { id, nameKey:data.nameKey, name:data.name, meaning:data.meaning, origin:data.origin, notes:data.notes,
-    status:data.status, createdBy:data.createdBy, createdAt:time(data.createdAt), updatedAt:time(data.updatedAt),
-    history: (data.history || []).map((e: Omit<Event,'at'> & {at: Timestamp}) => ({...e,at:time(e.at)})) }
+    status:data.status, createdBy:data.createdBy, createdAt:time(data.createdAt), updatedAt:time(data.updatedAt), revision:revisionOf(data.updatedAt),
+    history: (data.history || []).map((e: Omit<Event,'at'|'performedAt'> & {at: Timestamp;performedAt?:Timestamp}) => ({...e,at:time(e.at),performedAt:e.performedAt?time(e.performedAt):undefined})) }
 }
+export async function cachedNames(){const snap=await getDocsFromCache(collection(database(),'names'));return snap.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>decode(d.id,d.data()))}
 export function watchNames(onData:(changes:NameUpdate[],replace:boolean)=>void,onError:(error:Error)=>void,onOffline:()=>void){
   const mode=confirmedSnapshotMode()
   return onSnapshot(collection(database(),'names'),{includeMetadataChanges:true},snapshot=>{

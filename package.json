@@ -1,6 +1,6 @@
 {
   "name": "nosso-filho",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "description": "Aplicação privada para escolha compartilhada do nome do bebê",
   "scripts": {
     "test": "vitest run",

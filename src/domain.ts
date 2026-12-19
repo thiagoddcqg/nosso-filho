@@ -8,10 +8,10 @@ export function fieldAdditions(before:Partial<NameFields>,after:NameFields):Fiel
   return {meaning:!before.meaning&&!!after.meaning,origin:!before.origin&&!!after.origin,notes:!before.notes&&!!after.notes}
 }
 export interface Event {
-  action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number; fieldsAdded?:FieldAdditions
+  action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number; operationId?:string; performedAt?:number; fieldsAdded?:FieldAdditions
 }
 export interface NameRecord extends NameFields {
-  id: string; nameKey?: string; status: Status; createdBy: string; createdAt: number; updatedAt: number; history: Event[]
+  id: string; nameKey?: string; status: Status; createdBy: string; createdAt: number; updatedAt: number; revision?:string; history: Event[]
 }
 export type Sort = 'az' | 'za' | 'recent' | 'oldest'
 export const statuses: Record<Status,string> = {

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import {syncReview} from '../src/reviewWrites.ts'
 import {createNamesGroup,importWriteGroupSize} from '../src/firestoreWrites.ts'
 import {seedNames} from './fixtures/initialNames.ts'
 import {nameKey,isSimpleName,applyNameUpdates,filterNames,paginate,fieldAdditions} from '../src/domain.ts'
@@ -207,6 +208,20 @@ try {
   await assertFails(updateDoc(guilhermeRef,{origin:'Germânico',updatedAt:serverTimestamp(),history:[...guilherme.history,{...editedEvent,fieldsAdded:{meaning:true,origin:false,notes:false}}]}))
   await assertSucceeds(updateDoc(guilhermeRef,{origin:'Germânico',updatedAt:serverTimestamp(),history:[...guilherme.history,{...editedEvent,fieldsAdded:{meaning:false,origin:true,notes:false}}]}))
   console.log('Inclusão atômica, concorrência e histórico de campos validados.')
+  // Fila offline: transação idempotente, data original e conflito concorrente.
+  await assertSucceeds(create(mother,'offline-test','mother-test','mother','Valentim','valentim'))
+  const refOffline=doc(mother,'names','offline-test')
+  const v=(await getDoc(refOffline)).data()
+  const entry={id:'11111111-1111-4111-8111-111111111111',nameId:'offline-test',uid:'mother-test',role:'mother',action:'approve',from:'pending',to:'mother_approved',revision:v.updatedAt.seconds+':'+v.updatedAt.nanoseconds,performedAt:Date.now()-86400000,state:'pending'}
+  const other={...entry,id:'22222222-2222-4222-8222-222222222222',action:'reject',to:'rejected_mother'}
+  if((await syncReview(mother,entry,'mother-test','mother')).state!=='committed')throw new Error('Falha ao sincronizar avaliação offline.')
+  if((await syncReview(mother,entry,'mother-test','mother')).state!=='committed')throw new Error('Reenvio não idempotente.')
+  if((await syncReview(mother,other,'mother-test','mother')).state!=='conflict')throw new Error('Mudança concorrente sobrescrita.')
+  const savedOffline=(await getDoc(refOffline)).data()
+  if(savedOffline.history.length!==2||savedOffline.status!=='mother_approved'||savedOffline.history[1].performedAt.toMillis()!==entry.performedAt)throw new Error('Histórico offline incorreto.')
+  if((await syncReview(father,entry,'father-test','father')).state!=='conflict')throw new Error('Perfil conflitante aceito.')
+  await assertFails(syncReview(outsider,{...entry,uid:'outsider-test',role:'father'},'outsider-test','father'))
+  console.log('Sincronização offline idempotente, data original e conflitos validados.')
   // Carga real no emulador: apenas os 425 nomes simples da fixture histórica.
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async context=>{

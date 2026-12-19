@@ -33,7 +33,7 @@ export function summarizeActivity(names:NameRecord[],end:string,days:number,role
   for(const name of names){
     for(const event of name.history){
       if(role!=='all'&&event.role!==role)continue
-      const entry=map.get(activityDay(event.at))
+      const entry=map.get(activityDay(event.performedAt??event.at))
       if(!entry)continue
       const {row,analyzed}=entry,c=row.counts
       switch(event.action){

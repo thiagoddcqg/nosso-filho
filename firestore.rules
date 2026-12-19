@@ -36,11 +36,15 @@ service cloud.firestore {
     }
     function validEvent(e, before, after) {
       return e is map && e.keys().hasAll(['action','role','uid','from','to','at'])
-        && e.keys().hasOnly(['action','role','uid','from','to','at','fieldsAdded'])
+        && e.keys().hasOnly(['action','role','uid','from','to','at','fieldsAdded','operationId','performedAt'])
         && e.uid == request.auth.uid && e.role == role()
         && e.from == before && e.to == after && e.at is timestamp
         && e.at >= request.time - duration.value(10,'m')
-        && e.at <= request.time + duration.value(10,'m');
+        && e.at <= request.time + duration.value(10,'m')
+        && ((!('operationId' in e) && !('performedAt' in e))
+          || (e.action in ['approve','reject','defer','reopen']
+            && e.operationId is string && e.operationId.matches('^[0-9a-f-]{36}$')
+            && e.performedAt is timestamp && e.performedAt <= request.time + duration.value(10,'m')));
     }
     // A contagem de campos preenchidos só é registrada quando passa de vazio para preenchido.
     // Eventos de clientes anteriores sem novos campos continuam compatíveis.

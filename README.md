@@ -219,3 +219,15 @@ Abra o link pelo Chrome do Android e use o botão de instalação ou o menu **Ad
 ## Licença
 
 Projeto pessoal sem licença de distribuição definida. Se decidir liberar o código sob MIT ou outra licença, adicione a licença explicitamente. As bibliotecas de terceiros conservam suas respectivas licenças.
+
+### Atualização 1.8.0 — avaliações offline e controle de conflitos
+
+- Publique primeiro as novas regras de `firestore.rules` e depois o app do GitHub Pages. Não é necessária migração dos nomes existentes.
+- Em cada aparelho pessoal, com a lista carregada, toque em **Ativar offline**. Se o cache persistente já estava ativado, a base local será preparada automaticamente quando disponível. O app precisa ter sido aberto com o perfil autorizado e possuir os nomes armazenados para funcionar offline.
+- Aprovar, rejeitar, colocar em análise e reavaliar passam pela fila local persistente (IndexedDB), isolada pelo projeto e UID. Cadastros, edições, exclusões e importações continuam dependentes do servidor.
+- A decisão muda de categoria imediatamente no aparelho. O aviso **Salvo offline neste aparelho · pendente de sincronização** não significa gravação no Firebase. A fila mostra pendências, confirmações e conflitos.
+- Com o aplicativo aberto, conectado e acesso confirmado, a fila é sincronizada automaticamente, uma operação por vez. Em erro de cota, o app espera a próxima janela de renovação (aproximadamente meia-noite do Pacífico) antes de tentar novamente. Se a renovação estiver atrasada nas primeiras horas do dia no Pacífico, o app tenta a cada 15 minutos. Se o navegador suspender o app ou estiver fechado, a sincronização será retomada ao reabrir.
+- Cada operação registra a revisão exata do documento de origem e um identificador único. Uma transação lê a versão atual, valida a transição e grava somente se não houver mudança concorrente. Reenvios não duplicam o histórico. Conflitos não sobrescrevem o servidor: descarte a decisão local e avalie novamente após verificar a situação atual. Um nome com decisão pendente não aceita outra operação até sua resolução.
+- O histórico registra o momento local da avaliação (`performedAt`) e o momento de sincronização (`at`). O painel considera apenas eventos confirmados e atribui a atividade à data da avaliação.
+- Os dados locais permanecem no dispositivo após logout e não são uma cópia de segurança permanente. Não limpe os dados do navegador, desinstale o app ou use modo anônimo enquanto houver pendências. A autorização offline utiliza o último perfil conhecido; eventual revogação só é detectada quando o servidor volta a responder. Na reconexão, as regras do Firestore continuam obrigatórias.
+- A cópia de uma sessão anterior pode estar desatualizada ou incompleta se resultar do cache do SDK. A sincronização confirma as mudanças com o servidor. Não há garantia de execução em segundo plano com o aplicativo fechado.

@@ -23,7 +23,7 @@ export function ActivityDashboard({names,ready}:{names:NameRecord[];ready:boolea
   const workflow=activityMetrics.slice(0,9),fields=activityMetrics.slice(9)
   const cards=(list:typeof activityMetrics[number][])=>list.map(([key,label])=><div className="management-metric" key={key}><small>{label}</small><strong>{fmt(selected?.counts[key]??0)}</strong><span className="management-previous">Dia anterior: {fmt(prior?.counts[key]??0)}</span></div>)
   return <div className="management">
-    {!ready&&<p className="form-error">Dados sem confirmação recente do servidor. O painel mostra somente o último estado disponível nesta sessão.</p>}
+    {!ready&&<p className="form-error">Dados sem confirmação recente do servidor. O painel mostra somente o último estado confirmado disponível no aparelho.</p>}
     <div className="management-controls">
       <label>Dia de referência<input type="date" value={end} max={today} onChange={e=>{if(e.target.value&&e.target.value<=today)setEnd(e.target.value)}}/></label>
       <label>Histórico<select value={days} onChange={e=>setDays(Number(e.target.value))}><option value={7}>Últimos 7 dias</option><option value={30}>Últimos 30 dias</option><option value={90}>Últimos 90 dias</option></select></label>

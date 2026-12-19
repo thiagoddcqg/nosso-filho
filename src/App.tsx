@@ -1,9 +1,9 @@
 import { useState,useEffect,useRef,type ReactNode,type FormEvent } from 'react'
 import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3 } from 'lucide-react'
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
-import { doc,onSnapshot } from 'firebase/firestore'
+import { doc,onSnapshot,getDocFromCache } from 'firebase/firestore'
 import { auth,db,provider,trustedCache,configureTrustedCache } from './firebase'
-import { createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup } from './data'
+import { cachedNames,createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup } from './data'
 import { fieldAdditions,canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
 
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
@@ -11,7 +11,11 @@ import {ActivityDashboard} from './ActivityDashboard'
 import {importWriteGroupSize,type WriteResult} from './firestoreWrites'
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
-const VERSION='1.7.2'
+import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,acknowledge,hasReview,overlayReviews,makeReview,quotaError,permissionError,nextQuotaRetry,type Review} from './offline'
+import {syncReview} from './reviewWrites'
+const scopeFor=(uid:string)=>String(db?.app.options.projectId)+':'+uid
+const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
+const VERSION='1.8.0'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
@@ -31,12 +35,50 @@ export default function App(){
   const [theme,setTheme]=useState(()=>localStorage.getItem('nf-theme')==='light'?'light':'dark')
   const [user,setUser]=useState<User|null>(null),[role,setRole]=useState<Role|null>(null)
   const [loading,setLoading]=useState(!!auth),[checking,setChecking]=useState(false)
+  const [memberVerified,setMemberVerified]=useState(false),[quotaUntil,setQuotaUntil]=useState(0),[memberRetry,setMemberRetry]=useState(0)
+  function pauseQuota(uid:string){const until=nextQuotaRetry();localStorage.setItem(quotaKey(uid),String(until));setQuotaUntil(until);setMemberVerified(false)}
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false)
   const [demo,setDemo]=useState(false),[demoRole,setDemoRole]=useState<Role>('mother')
   const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false),[cacheOpen,setCacheOpen]=useState(false),[managementOpen,setManagementOpen]=useState(false)
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nf-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#101c22':'#f4f6f2')},[theme])
-  useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,u=>{setUser(u);setRole(null);setChecking(!!u);setLoading(false);setError('');setCopied(false)},e=>{setError(errText(e));setLoading(false)})},[])
-  useEffect(()=>{if(!user||!db)return;return onSnapshot(doc(db,'members',user.uid),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites)return;const r=s.data()?.role;setRole(r==='mother'||r==='father'?r:null);setChecking(false);setError('')},e=>{setRole(null);setError(errText(e));setChecking(false)})},[user])
+  useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,u=>{setUser(u);setRole(null);setMemberVerified(false);setQuotaUntil(u?Number(localStorage.getItem(quotaKey(u.uid))||0):0);setChecking(!!u);setLoading(false);setError('');setCopied(false)},e=>{setError(errText(e));setLoading(false)})},[])
+  useEffect(()=>{
+    if(!user||!db)return
+    let active=true,serverResponded=false
+    const d=db,uid=user.uid,scope=scopeFor(uid)
+    void (async()=>{
+      try{
+        const base=await loadBase(scope)
+        let r=base?.role
+        if(!r&&trustedCache){const snap=await getDocFromCache(doc(d,'members',uid));const cached=snap.data()?.role;if(cached==='mother'||cached==='father')r=cached}
+        if(active&&!serverResponded&&r){setRole(r);setChecking(false)}
+      }catch{/* Sem perfil local autorizado. */}
+    })()
+    if(quotaUntil>Date.now()){setMemberVerified(false);setChecking(false);return()=>{active=false}}
+    let timeout:ReturnType<typeof setTimeout>|undefined
+    const unsub=onSnapshot(doc(d,'members',uid),{includeMetadataChanges:true},snap=>{
+      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){setMemberVerified(false);return}
+      serverResponded=true;const r=snap.data()?.role
+      setRole(r==='mother'||r==='father'?r:null);setMemberVerified(r==='mother'||r==='father');setChecking(false);setError('')
+      if(r!=='mother'&&r!=='father')void clearBase(scope).catch(()=>{})
+    },e=>{
+      setMemberVerified(false);setChecking(false)
+      if(permissionError(e)){serverResponded=true;setRole(null);void clearBase(scope).catch(()=>{})}
+      else if(quotaError(e))pauseQuota(uid)
+      else timeout=setTimeout(()=>setMemberRetry(n=>n+1),60000)
+      setError(errText(e))
+    })
+    return()=>{active=false;unsub();if(timeout)clearTimeout(timeout)}
+  },[user,quotaUntil,memberRetry])
+  useEffect(()=>{
+    if(!user)return
+    const refresh=()=>{if(quotaUntil&&Date.now()>=quotaUntil){localStorage.removeItem(quotaKey(user.uid));setQuotaUntil(0);setMemberRetry(n=>n+1);setError('')}}
+    const timer=window.setInterval(refresh,15000)
+    const storage=(e:StorageEvent)=>{if(e.key===quotaKey(user.uid)){setQuotaUntil(Number(e.newValue||0));setMemberVerified(false)}}
+    window.addEventListener('storage',storage);window.addEventListener('online',refresh);document.addEventListener('visibilitychange',refresh)
+    refresh()
+    return()=>{clearInterval(timer);window.removeEventListener('storage',storage);window.removeEventListener('online',refresh);document.removeEventListener('visibilitychange',refresh)}
+  },[user,quotaUntil])
   useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
   async function login(){if(!auth)return;setBusy(true);setError('');try{await signInWithPopup(auth,provider)}catch(e){setError(errText(e))}finally{setBusy(false)}}
   async function logout(){setManagementOpen(false);try{if(demo)setDemo(false);else if(auth)await signOut(auth)}catch(e){setError(errText(e))}}
@@ -44,52 +86,140 @@ export default function App(){
   const activeRole=demo?demoRole:role
   return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
-  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)}/>:
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>user&&pauseQuota(user.uid)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
   {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Firebase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>Acesso aguardando autorização</b><p>Peça ao administrador para cadastrar seu UID na coleção members do Firestore.</p></div></div><div className="uid"><code>{user.uid}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.uid);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
-  {cacheOpen&&<CacheSettings close={()=>setCacheOpen(false)}/>}
+  {cacheOpen&&<CacheSettings uid={user?.uid} close={()=>setCacheOpen(false)}/>}
   <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Economia de leituras</button></>}</footer></>
 }
-function CacheSettings({close}:{close:()=>void}){
+function CacheSettings({close,uid}:{close:()=>void;uid?:string}){
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reloadRequired,setReloadRequired]=useState(false)
   async function configure(enable:boolean){
     setBusy(true);setError('')
-    try{await configureTrustedCache(enable);window.location.reload()}
+    try{
+      if(!enable&&uid){
+        const q=await loadQueue(scopeFor(uid))
+        if(q.length){setError('Existem avaliações na fila local. Resolva todas antes de limpar o cache.');setBusy(false);return}
+        await clearBase(scopeFor(uid))
+      }
+      await configureTrustedCache(enable);window.location.reload()
+    }
     catch{setError(enable?'Não foi possível ativar a preferência neste navegador.':'Não foi possível limpar o cache. Feche as outras abas do Nosso Filho e tente novamente. Se recarregar sem limpar, os dados já armazenados podem permanecer no navegador.');setReloadRequired(!enable);setBusy(false)}
   }
   return <Modal title="Economia de leituras" close={()=>{if(!busy&&!reloadRequired)close()}}>
     <p>Cache persistente: <b>{trustedCache?'habilitado neste dispositivo':'desabilitado'}</b>. Em um dispositivo pessoal, o cache do Firebase pode reaproveitar dados entre abas e reconexões recentes.</p>
-    <p>Os nomes e avaliações podem permanecer no armazenamento local mesmo após sair. Só ative em aparelho ou navegador de confiança. A autorização continua sendo verificada no servidor.</p>
-    <p>O cache não elimina todas as leituras; uma desconexão prolongada pode exigir nova consulta. Alterar esta opção recarrega o app.</p>
+    <p>Os nomes e avaliações podem permanecer no armazenamento local mesmo após sair. Só ative em aparelho ou navegador de confiança. A autorização é verificada no servidor ao reconectar. Sem conexão, o último perfil autorizado permite acessar a cópia local.</p>
+    <p>Limpar o cache também desativa a base offline desta conta, se não houver pendências. O cache não elimina todas as leituras; uma desconexão prolongada pode exigir nova consulta. Alterar esta opção recarrega o app.</p>
     {error&&<p className="form-error" role="alert">{error}</p>}
     {!trustedCache&&!reloadRequired&&<button className="primary full" disabled={busy} onClick={()=>void configure(true)}>Ativar neste dispositivo pessoal</button>}
     <div className="modal-actions cache-actions"><button className="secondary" disabled={busy} onClick={()=>void configure(false)}>{trustedCache?'Desativar e limpar cache':'Limpar cache local'}</button>{reloadRequired?<button className="secondary" onClick={()=>window.location.reload()}>Recarregar</button>:<button className="secondary" disabled={busy} onClick={close}>Fechar</button>}</div>
   </Modal>
 }
-function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void}){
+function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void}){
   const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState<'text'|'ibge'|false>(false)
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
   const [pageSize,setPageSize]=useState(()=>validPageSize(localStorage.getItem('nf-page-size'))??defaultPageSize)
   const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([])
-  const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;run:()=>Promise<void>}|null>(null)
+  const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;localReview?:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
   const [connectionAttempt,setConnectionAttempt]=useState(0),[connectionFailed,setConnectionFailed]=useState(false)
+  const scope=scopeFor(uid)
+  const [offlineEnabled,setOfflineEnabled]=useState(false),[baseAvailable,setBaseAvailable]=useState(false),[queue,setQueue]=useState<Review[]>([]),[queueOpen,setQueueOpen]=useState(false)
+  const [syncing,setSyncing]=useState(false),[syncRetry,setSyncRetry]=useState(0)
+  const owner=useRef(crypto.randomUUID()),namesRef=useRef<NameRecord[]>([]),serverLoaded=useRef(false),syncRunning=useRef(false)
+  const paused=quotaUntil>Date.now()
   useEffect(()=>{
     if(demo)return
-    setConnectionFailed(false);setDataReady(false)
+    let active=true
+    void (async()=>{try{
+      const pending=await loadQueue(scope),base=await loadBase(scope)
+      if(!active)return
+      setQueue(pending)
+      if(base&&base.role===role){setOfflineEnabled(true);setBaseAvailable(true);if(!serverLoaded.current){namesRef.current=base.names;setNames(base.names);setLoading(false)}}
+      else if(trustedCache){
+        setOfflineEnabled(true)
+        if(!serverLoaded.current){const cached=await cachedNames();if(active&&!serverLoaded.current&&cached.length){namesRef.current=cached;setNames(cached);setBaseAvailable(true);setLoading(false);await saveBase(scope,{names:cached,role,savedAt:Date.now()})}}
+      }
+    }catch(e){if(active)setError('Não foi possível acessar o armazenamento offline: '+errText(e))}})()
+    const refresh=(e:StorageEvent)=>{if(e.key==='nf-queue-change:'+scope)void loadQueue(scope).then(q=>{if(active)setQueue(q)}).catch(()=>{})}
+    window.addEventListener('storage',refresh)
+    return()=>{active=false;window.removeEventListener('storage',refresh)}
+  },[scope,role,demo])
+  useEffect(()=>{
+    if(demo)return
+    setDataReady(false)
+    if(paused||!memberVerified){setLoading(false);return}
+    setConnectionFailed(false)
     return watchNames((changes,replace)=>{
-      setNames(old=>applyNameUpdates(replace?[]:old,changes));setLoading(false);setDataReady(true);setConnectionFailed(false)
-    },e=>{setError(errText(e));setConnectionFailed(true);setDataReady(false);setLoading(false)},
+      const updated=applyNameUpdates(replace?[]:namesRef.current,changes)
+      namesRef.current=updated;serverLoaded.current=true
+      setNames(updated);setLoading(false);setDataReady(true);setConnectionFailed(false);setBaseAvailable(true)
+    },e=>{setError(errText(e));setConnectionFailed(true);setDataReady(false);setLoading(false);if(quotaError(e))pauseQuota();else if(permissionError(e)){namesRef.current=[];serverLoaded.current=false;setNames([]);setBaseAvailable(false);setOfflineEnabled(false);void clearBase(scope).catch(()=>{})}},
     ()=>{setDataReady(false);setLoading(false)})
-  },[demo,connectionAttempt])
+  },[demo,connectionAttempt,memberVerified,paused])
+  useEffect(()=>{
+    if(!demo&&offlineEnabled&&dataReady&&serverLoaded.current){
+      void saveBase(scope,{role,names,savedAt:Date.now()}).catch(e=>setError('Não foi possível atualizar a base offline: '+errText(e)))
+    }
+  },[demo,offlineEnabled,dataReady,names,role,scope])
+  async function enableOffline(){
+    try{
+      if(!baseAvailable&&!serverLoaded.current)throw new Error('Carregue a lista de nomes antes de ativar o modo offline.')
+      await saveBase(scope,{role,names:namesRef.current,savedAt:Date.now()})
+      setOfflineEnabled(true);setBaseAvailable(true);void navigator.storage?.persist?.().catch(()=>{});setSuccess('Modo offline preparado neste dispositivo.')
+    }catch(e){setError(errText(e))}
+  }
+  useEffect(()=>{
+    if(demo)return
+    const wake=()=>{if(navigator.onLine&&document.visibilityState==='visible'){setSyncRetry(n=>n+1);if(connectionFailed&&!paused)setConnectionAttempt(n=>n+1)}}
+    const timer=setInterval(wake,60000)
+    window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake)
+    return()=>{clearInterval(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake)}
+  },[demo,connectionFailed,paused])
+  useEffect(()=>{
+    if(demo||!memberVerified||!dataReady||paused||!navigator.onLine||!db)return
+    const confirmed=queue.filter(r=>hasReview(names.find(n=>n.id===r.nameId),r)||r.state==='committed'&&!names.some(n=>n.id===r.nameId)).map(r=>r.id)
+    if(confirmed.length)void acknowledge(scope,confirmed).then(setQueue).catch(e=>setError(errText(e)))
+  },[queue,names,memberVerified,dataReady,paused,demo,scope])
+  useEffect(()=>{
+    if(demo||!offlineEnabled||!memberVerified||!dataReady||paused||!db||!navigator.onLine||syncRunning.current||!queue.some(r=>r.state==='pending'&&(!r.lease||r.lease<Date.now())))return
+    const database=db
+    let stopped=false
+    const timer=setTimeout(async()=>{
+      if(syncRunning.current)return
+      syncRunning.current=true;setSyncing(true)
+      let entry:Review|undefined
+      try{
+        entry=await claim(scope,owner.current)
+        if(entry&&stopped){await settle(scope,entry.id,owner.current,'pending')}
+        else if(entry){
+          const outcome=await syncReview(database,entry,uid,role)
+          await settle(scope,entry.id,owner.current,outcome.state,outcome.reason)
+        }
+      }catch(e){
+        if(entry)await settle(scope,entry.id,owner.current,'pending').catch(()=>{})
+        if(quotaError(e))pauseQuota()
+        else {setError('Avaliação mantida no aparelho. '+errText(e));setConnectionFailed(true)}
+        // Evita uma sequência de tentativas em caso de falha.
+        await new Promise(resolve=>setTimeout(resolve,60000))
+      }finally{
+        syncRunning.current=false;setSyncing(false)
+        void loadQueue(scope).then(setQueue).catch(e=>setError(errText(e)))
+      }
+    },250)
+    return()=>{stopped=true;clearTimeout(timer)}
+  },[queue,offlineEnabled,memberVerified,dataReady,paused,syncRetry,demo,scope,uid,role])
   useEffect(()=>{if(!success)return;const t=setTimeout(()=>setSuccess(''),3500);return()=>clearTimeout(t)},[success])
   const legacy=names.some(n=>!n.nameKey)
-  const blocked=!dataReady||legacy||busy
-  const visible=filterNames(names,query,category,sort)
+  const blocked=!dataReady||!memberVerified||legacy||busy
+  const reviewBlocked=(!offlineEnabled&&(!dataReady||!memberVerified))||(!baseAvailable&&!dataReady)||legacy||busy
+  const displayNames=overlayReviews(names,queue)
+  const queued=new Map(queue.map(r=>[r.nameId,r]))
+  const visible=filterNames(displayNames,query,category,sort)
   const paged=paginate(visible,page,pageSize)
   useEffect(()=>{setCategory(defaultCategory(role));setPage(1)},[role])
   useEffect(()=>{setPage(p=>p===paged.page?p:paged.page)},[paged.page])
@@ -100,12 +230,12 @@ function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{ro
     setPageSize(n);setPage(1)
     localStorage.setItem('nf-page-size',String(n))
   }
-  const reviewed=names.filter(n=>motherDecided(n.status)).length
-  const count=(c:Category)=>names.filter(n=>inCategory(n.status,c)).length
-  const myTurn=names.filter(n=>canReview(role,n.status)).length
+  const reviewed=displayNames.filter(n=>motherDecided(n.status)).length
+  const count=(c:Category)=>displayNames.filter(n=>inCategory(n.status,c)).length
+  const myTurn=displayNames.filter(n=>canReview(role,n.status)).length
   async function execute(fn:()=>Promise<void>,message:string){
     setBusy(true);setError('');setSuccess('')
-    try{await fn();setSuccess(message);return true}catch(e){setError(errText(e));return false}finally{setBusy(false)}
+    try{await fn();setSuccess(message);return true}catch(e){if(quotaError(e))pauseQuota();setError(errText(e));return false}finally{setBusy(false)}
   }
   function applyLocal(n:NameRecord,action:Exclude<Action,'created'>,fields?:NameFields){
     const status=nextStatus(role,n.status,action)
@@ -125,7 +255,7 @@ function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{ro
     setError('')
     const description=action==='defer'?'O nome ficará em análise até a mãe decidir se aprova ou rejeita.':action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
     const labels={defer:'Colocar em análise',approve:'Aprovar',reject:'Rejeitar',reopen:'Reavaliar'}
-    setConfirm({title:labels[action]+' '+n.name+'?',description,label:labels[action],danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
+    setConfirm({title:labels[action]+' '+n.name+'?',description:description+(offlineEnabled?' A decisão será salva neste aparelho e sincronizada automaticamente.':''),label:labels[action],danger:action==='reject',localReview:!demo&&offlineEnabled,run:async()=>{if(demo)applyLocal(n,action);else if(offlineEnabled){const entry=makeReview(n,uid,role,action);setQueue(await enqueue(scope,entry))}else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
   }
   function remove(n:NameRecord){
     setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.updatedAt);else setNames(old=>old.filter(x=>x.id!==n.id))}})
@@ -138,7 +268,7 @@ function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{ro
   }
   function newName(){if(blocked)return;setError('');setEditing('new')}
   async function importGroup(fields:NameFields[]):Promise<WriteResult>{
-    if(!demo)return importNamesGroup(fields,uid,role)
+    if(!demo){try{return await importNamesGroup(fields,uid,role)}catch(e){if(quotaError(e))pauseQuota();throw e}}
     const now=Date.now()
     const records:NameRecord[]=fields.map(row=>({...row,nameKey:nameKey(row.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now,fieldsAdded:fieldAdditions({},row)}]}))
     setNames(old=>[...old,...records])
@@ -147,23 +277,42 @@ function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{ro
   return <main className="workspace">
     {demo&&<div className="demo"><div><b>Modo demonstração</b><small>Dados temporários, sem sincronização.</small></div><div className="switch"><button className={role==='mother'?'selected':''} onClick={()=>switchRole('mother')}>Mãe</button><button className={role==='father'?'selected':''} onClick={()=>switchRole('father')}>Pai</button></div></div>}
     <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen('text')}}><Upload size={18}/> Importar nomes</button><button className="secondary" disabled={blocked||demo} onClick={()=>{setError('');setImportOpen('ibge')}}><Download size={18}/> Sincronizar IBGE</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
-    {!demo&&!dataReady&&!loading&&<div className="message error" role="status"><AlertCircle size={18}/><span>{connectionFailed?'Sincronização interrompida. Aguarde a normalização da conexão ou da cota.':'Aguardando confirmação do servidor. As alterações estão temporariamente bloqueadas.'}</span>{connectionFailed&&<button className="secondary" onClick={()=>{setError('');setLoading(true);setConnectionAttempt(n=>n+1)}}>Reconectar</button>}</div>}
+    {!demo&&<div className={'offline-panel '+(paused||!dataReady?'offline-wait':'')} role="status">
+      <div><b>{paused?(offlineEnabled?'Cota atingida · modo offline':'Cota atingida'):!dataReady?'Sem confirmação do servidor':syncing?'Sincronizando avaliações…':'Conectado ao Firebase'}</b>
+      <small>{offlineEnabled?'Modo offline ativado neste aparelho.':'Ative em um aparelho pessoal para continuar avaliando sem conexão ou cota.'}</small>
+      {paused&&<small>Nova tentativa automática: {date(quotaUntil)}.</small>}
+      {offlineEnabled&&!dataReady&&baseAvailable&&<small>Lista local: pode estar desatualizada até a reconexão.</small>}
+      {offlineEnabled&&!baseAvailable&&<small>Carregue os nomes uma vez para preparar a base local.</small>}
+      {offlineEnabled&&<small>{queue.filter(r=>r.state==='pending').length} pendentes · {queue.filter(r=>r.state==='conflict').length} conflitos · {queue.filter(r=>r.state==='committed').length} aguardando confirmação da lista</small>}</div>
+      <div className="offline-actions">{!offlineEnabled&&baseAvailable&&<button className="secondary" onClick={()=>{if(window.confirm('Ativar modo offline neste aparelho pessoal? Os nomes e avaliações permanecerão no armazenamento local, mesmo após sair.'))void enableOffline()}}>Ativar offline</button>}
+      {(offlineEnabled||queue.length>0)&&<button className="secondary" onClick={()=>setQueueOpen(true)}>Fila de sincronização</button>}
+      {connectionFailed&&!paused&&<button className="secondary" onClick={()=>{setConnectionAttempt(n=>n+1);setSyncRetry(n=>n+1)}}>Reconectar</button>}</div>
+    </div>}
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
-    <section className="progress"><div className="progress-main"><small>Avaliação da mãe</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
+    <section className="progress"><div className="progress-main"><small>Avaliação da mãe{queue.some(r=>r.state==='pending')?' · inclui decisões locais':''}</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
     <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
-    <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions"><button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
+    <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions"><button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} title="Exporta somente registros confirmados" onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
     <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado ou origem…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>changeQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>changeSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
     {error&&<div className="message error" role="alert"><AlertCircle size={18}/><span>{error}</span><button className="plain" onClick={()=>setError('')} aria-label="Dispensar"><X size={17}/></button></div>}
     {success&&<div className="message success" role="status"><Check size={18}/>{success}</div>}
     {!loading&&<div className="pagination-toolbar"><PageSizeControl size={pageSize} onChange={changePageSize}/><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={setPage}/></div>}
-    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{paged.items.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}{(n.meaning||n.origin)&&<p>{[n.meaning,n.origin].filter(Boolean).join(' · ')}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='in_analysis'?'Aguardando decisão da mãe':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canDefer(role,n.status)&&<button className="defer" disabled={blocked} onClick={()=>change(n,'defer')}><Hourglass size={17}/> Em análise</button>}{canReview(role,n.status)&&<><button className="reject" disabled={blocked} onClick={()=>change(n,'reject')}><X size={17}/> Rejeitar</button><button className="approve" disabled={blocked} onClick={()=>change(n,'approve')}><Check size={18}/> Aprovar</button></>}{n.status==='pending'&&<button className="icon-btn small" aria-label={'Editar '+n.name} title="Editar" disabled={blocked} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/></button>}{canReopen(role,n.status)&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={blocked} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico e detalhes" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
-    {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.at)}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
+    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{paged.items.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}{(n.meaning||n.origin)&&<p>{[n.meaning,n.origin].filter(Boolean).join(' · ')}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div>{queued.has(n.id)&&<div className={"local-status "+(queued.get(n.id)?.state==="conflict"?"local-conflict":"")}><Hourglass size={16}/> {queued.get(n.id)?.state==="conflict"?"Conflito · revisar na fila":queued.get(n.id)?.state==="committed"?"Sincronizado · aguardando lista":"Salvo offline neste aparelho · pendente de sincronização"}</div>}<div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='in_analysis'?'Aguardando decisão da mãe':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canDefer(role,n.status)&&<button className="defer" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'defer')}><Hourglass size={17}/> Em análise</button>}{canReview(role,n.status)&&<><button className="reject" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'reject')}><X size={17}/> Rejeitar</button><button className="approve" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'approve')}><Check size={18}/> Aprovar</button></>}{n.status==='pending'&&<button className="icon-btn small" aria-label={'Editar '+n.name} title="Editar" disabled={blocked||queued.has(n.id)} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/></button>}{canReopen(role,n.status)&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked||queued.has(n.id)} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico e detalhes" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
+    {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.performedAt??e.at)}{e.performedAt&&<span> · Sincronizado {date(e.at)}</span>}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
     {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
-    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady}/></Modal>}
+    {queueOpen&&<Modal title="Fila de sincronização" close={()=>setQueueOpen(false)} wide>
+      <p>As avaliações locais não são definitivas até o Firebase confirmar. Uma mudança concorrente é preservada e precisa ser revisada. Não limpe os dados do navegador enquanto houver pendências.</p>
+      {!queue.length&&<div className="message success"><CheckCheck size={18}/> Nenhuma avaliação pendente ou em conflito.</div>}
+      {queue.map(r=><div key={r.id} className="offline-entry"><b>{r.name} · {statuses[r.to]}</b><small>{date(r.performedAt)} · {r.state==='conflict'?'Conflito':r.state==='committed'?'Sincronizado; aguardando lista':'Salvo localmente'}</small>{r.reason&&<small>{r.reason}</small>}
+      {r.state==='conflict'&&<small>Situação atual: {names.find(n=>n.id===r.nameId)?statuses[names.find(n=>n.id===r.nameId)!.status]:'Nome ausente na última lista'}.</small>}
+      {(r.state==='conflict'||r.state==='pending'&&!r.attempted)&&<button className="secondary" disabled={syncing} onClick={async()=>{if(window.confirm('Descartar somente esta decisão local? O servidor não será alterado.'))try{setQueue(await discard(scope,r.id))}catch(e){setError(errText(e))}}}>{r.state==='conflict'?'Descartar conflito e revisar nome':'Cancelar avaliação local'}</button>}</div>)}
+      <p>Depois de descartar um conflito, reveja o nome e faça uma nova avaliação, se a etapa permitir.</p>
+      <button className="secondary full" onClick={()=>setQueueOpen(false)}>Fechar</button>
+    </Modal>}
+    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide>{queue.length>0&&<p>O painel contabiliza apenas avaliações confirmadas pelo servidor. As decisões locais serão contabilizadas na data original após a sincronização.</p>}<ActivityDashboard names={names} ready={dataReady}/></Modal>}
     {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
-    {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
+    {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,confirm.localReview?'Avaliação salva offline neste aparelho · aguardando sincronização.':'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
     {surnameOpen&&<Modal title="Visualizar nome completo" close={()=>setSurnameOpen(false)}><form onSubmit={e=>{e.preventDefault();localStorage.setItem('nf-surname',surnameDraft.trim());setSurname(surnameDraft.trim());setSurnameOpen(false)}}><label>Sobrenomes<input value={surnameDraft} maxLength={150} onChange={e=>setSurnameDraft(e.target.value)} placeholder="Ex.: Dias de Carvalho Gama"/></label><p>Preferência salva somente neste dispositivo, sem alterar os nomes cadastrados.</p><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setSurnameOpen(false)}>Cancelar</button><button type="submit" className="primary">Salvar</button></div></form></Modal>}
   </main>
 }
