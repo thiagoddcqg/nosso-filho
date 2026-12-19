@@ -1,6 +1,7 @@
 import fs from 'node:fs'
+import {createNamesGroup,importWriteGroupSize} from '../src/firestoreWrites.ts'
 import {seedNames} from './fixtures/initialNames.ts'
-import {nameKey,isSimpleName,applyNameUpdates,filterNames,paginate} from '../src/domain.ts'
+import {nameKey,isSimpleName,applyNameUpdates,filterNames,paginate,fieldAdditions} from '../src/domain.ts'
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing'
 import {doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, runTransaction, getDocs, collection,onSnapshot,getDocFromServer} from 'firebase/firestore'
 const projectId='demo-nosso-filho'
@@ -181,6 +182,31 @@ try {
     await until(()=>!syncRecords.some(n=>n.id==='syncb'))
     console.log('Sincronização entre dois perfis validada no emulador.')
   }finally{unsubscribe()}
+  // A mesma função da aplicação cria grupos atômicos, preserva duplicatas e registra campos.
+  const candidate=(name,meaning='',origin='',notes='')=>{
+    const fields={name,meaning,origin,notes}
+    return {fields,key:nameKey(name),fieldsAdded:fieldAdditions({},fields)}
+  }
+  const group=[candidate('Guilherme','Protetor'),candidate('Hugo','','Germânico'),candidate('Isaac'),candidate('Ismael','','','Observação')]
+  const saved=await assertSucceeds(createNamesGroup(mother,group,'mother-test','mother'))
+  if(saved.created!==4||saved.duplicates!==0)throw new Error('Grupo não criado integralmente.')
+  const collision=await assertSucceeds(createNamesGroup(father,[candidate('GUILHERME'),candidate('Ivo'),candidate('HUGO'),candidate('Iuri')],'father-test','father'))
+  if(collision.created!==2||collision.duplicates!==2)throw new Error('Colisão no grupo não reconciliada.')
+  const concurrentGroups=await Promise.all([
+    createNamesGroup(mother,[candidate('Igor'),candidate('Levi')],'mother-test','mother'),
+    createNamesGroup(father,[candidate('IGOR'),candidate('Enzo')],'father-test','father')
+  ])
+  if(concurrentGroups.reduce((n,x)=>n+x.created,0)!==3||concurrentGroups.reduce((n,x)=>n+x.duplicates,0)!==1)throw new Error('Unicidade concorrente dos grupos violada.')
+  await assertFails(createNamesGroup(outsider,[candidate('Nilo')],'outsider-test','father'))
+  const guilhermeKey=(await getDoc(doc(mother,'nameKeys','guilherme'))).data()
+  const guilhermeRef=doc(mother,'names',guilhermeKey.nameId)
+  const guilherme=(await getDoc(guilhermeRef)).data()
+  if(guilherme.meaning!=='Protetor'||!guilherme.history[0].fieldsAdded.meaning)throw new Error('Origem do preenchimento perdida.')
+  const editedEvent=event('mother-test','mother','edited','pending','pending')
+  await assertFails(updateDoc(guilhermeRef,{origin:'Germânico',updatedAt:serverTimestamp(),history:[...guilherme.history,editedEvent]}))
+  await assertFails(updateDoc(guilhermeRef,{origin:'Germânico',updatedAt:serverTimestamp(),history:[...guilherme.history,{...editedEvent,fieldsAdded:{meaning:true,origin:false,notes:false}}]}))
+  await assertSucceeds(updateDoc(guilhermeRef,{origin:'Germânico',updatedAt:serverTimestamp(),history:[...guilherme.history,{...editedEvent,fieldsAdded:{meaning:false,origin:true,notes:false}}]}))
+  console.log('Inclusão atômica, concorrência e histórico de campos validados.')
   // Carga real no emulador: apenas os 425 nomes simples da fixture histórica.
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async context=>{
@@ -188,22 +214,15 @@ try {
     await setDoc(doc(db,'members','mother-test'),{role:'mother'})
     await setDoc(doc(db,'members','father-test'),{role:'father'})
   })
-  const transactionalCreate=(db,id,uid,role,name)=>{
-    const key=nameKey(name),lock=doc(db,'nameKeys',key)
-    return runTransaction(db,async tx=>{
-      if((await tx.get(lock)).exists())return false
-      tx.set(doc(db,'names',id),data(uid,role,name,key))
-      tx.set(lock,{nameId:id})
-      return true
-    })
-  }
   const simpleNames=seedNames.filter(isSimpleName)
-  for(let i=0;i<simpleNames.length;i+=6){
-    const results=await Promise.all(simpleNames.slice(i,i+6).map((n,j)=>transactionalCreate(mother,'seed-'+(i+j),'mother-test','mother',n)))
-    if(results.some(v=>!v))throw new Error('Sugestão repetida durante a carga.')
+  for(let i=0;i<simpleNames.length;i+=importWriteGroupSize){
+    const group=simpleNames.slice(i,i+importWriteGroupSize).map(n=>candidate(n))
+    const saved=await createNamesGroup(mother,group,'mother-test','mother')
+    if(saved.created!==group.length||saved.duplicates)throw new Error('Sugestão repetida durante a carga.')
   }
   const result=await getDocs(collection(father,'names'))
   if(result.size!==425 || result.docs.some(d=>d.data().status!=='pending'))throw new Error('Carga incompleta.')
-  if(await transactionalCreate(father,'repeat','father-test','father','JOAO'))throw new Error('Carga aceitou João duplicado.')
+  const duplicate=await createNamesGroup(father,[candidate('JOAO')],'father-test','father')
+  if(duplicate.created||duplicate.duplicates!==1)throw new Error('Carga aceitou João duplicado.')
   console.log('Testes de integração das regras do Firestore passaram, incluindo carga de 425 nomes simples.')
 } finally { await env.cleanup() }

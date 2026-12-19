@@ -1,27 +1,30 @@
 import { useState,useEffect,useRef,type ReactNode,type FormEvent } from 'react'
-import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload } from 'lucide-react'
+import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3 } from 'lucide-react'
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
 import { doc,onSnapshot } from 'firebase/firestore'
-import { auth,db,provider } from './firebase'
-import { createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,DuplicateNameError } from './data'
-import { canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type NameUpdate,type Role,type Sort } from './domain'
+import { auth,db,provider,trustedCache,configureTrustedCache } from './firebase'
+import { createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup } from './data'
+import { fieldAdditions,canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
 
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
+import {ActivityDashboard} from './ActivityDashboard'
+import {importWriteGroupSize,type WriteResult} from './firestoreWrites'
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
-const VERSION='1.7.1'
+const VERSION='1.7.2'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
 const errText=(e:unknown)=>{
   const code=typeof e==='object'&&e&&'code' in e?String(e.code):''
+  if(code==='resource-exhausted'||(e instanceof Error&&/quota exceeded|resource.exhausted/i.test(e.message)))return 'Cota do Firebase atingida. Se for o limite diário, aguarde a renovação (aprox. meia-noite no horário do Pacífico). Não insista na importação agora.'
   const map:Record<string,string>={'auth/popup-blocked':'Permita as janelas de login no navegador e tente novamente.','auth/popup-closed-by-user':'Login cancelado. Tente novamente.','auth/unauthorized-domain':'Autorize este domínio no Firebase Authentication.','permission-denied':'Acesso negado. Confira seu perfil e as regras do Firestore.','unavailable':'Banco indisponível. Verifique a internet.'}
   return map[code]||(e instanceof Error?e.message:'Não foi possível concluir a operação.')
 }
-function Modal({title,children,close}:{title:string;children:ReactNode;close:()=>void}){
+function Modal({title,children,close,wide=false}:{title:string;children:ReactNode;close:()=>void;wide?:boolean}){
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[])
-  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current)close()}}><div className="modal"><div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={close} aria-label="Fechar"><X size={20}/></button></div>{children}</div></dialog>
+  return <dialog ref={ref} className={wide?'wide-dialog':undefined} aria-label={title} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current)close()}}><div className="modal"><div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={close} aria-label="Fechar"><X size={20}/></button></div>{children}</div></dialog>
 }
 type InstallEvent=Event&{prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>}
 export default function App(){
@@ -30,25 +33,42 @@ export default function App(){
   const [loading,setLoading]=useState(!!auth),[checking,setChecking]=useState(false)
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false)
   const [demo,setDemo]=useState(false),[demoRole,setDemoRole]=useState<Role>('mother')
-  const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false)
+  const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false),[cacheOpen,setCacheOpen]=useState(false),[managementOpen,setManagementOpen]=useState(false)
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nf-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#101c22':'#f4f6f2')},[theme])
   useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,u=>{setUser(u);setRole(null);setChecking(!!u);setLoading(false);setError('');setCopied(false)},e=>{setError(errText(e));setLoading(false)})},[])
-  useEffect(()=>{if(!user||!db)return;return onSnapshot(doc(db,'members',user.uid),s=>{const r=s.data()?.role;setRole(r==='mother'||r==='father'?r:null);setChecking(false);setError('')},e=>{setError(errText(e));setChecking(false)})},[user])
+  useEffect(()=>{if(!user||!db)return;return onSnapshot(doc(db,'members',user.uid),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites)return;const r=s.data()?.role;setRole(r==='mother'||r==='father'?r:null);setChecking(false);setError('')},e=>{setRole(null);setError(errText(e));setChecking(false)})},[user])
   useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
   async function login(){if(!auth)return;setBusy(true);setError('');try{await signInWithPopup(auth,provider)}catch(e){setError(errText(e))}finally{setBusy(false)}}
-  async function logout(){try{if(demo)setDemo(false);else if(auth)await signOut(auth)}catch(e){setError(errText(e))}}
+  async function logout(){setManagementOpen(false);try{if(demo)setDemo(false);else if(auth)await signOut(auth)}catch(e){setError(errText(e))}}
   async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
   const activeRole=demo?demoRole:role
-  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
+  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
-  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} switchRole={setDemoRole}/>:
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
   {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Firebase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>Acesso aguardando autorização</b><p>Peça ao administrador para cadastrar seu UID na coleção members do Firestore.</p></div></div><div className="uid"><code>{user.uid}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.uid);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
-  <footer>Nosso Filho · v{VERSION}</footer></>
+  {cacheOpen&&<CacheSettings close={()=>setCacheOpen(false)}/>}
+  <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Economia de leituras</button></>}</footer></>
 }
-function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void}){
+function CacheSettings({close}:{close:()=>void}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reloadRequired,setReloadRequired]=useState(false)
+  async function configure(enable:boolean){
+    setBusy(true);setError('')
+    try{await configureTrustedCache(enable);window.location.reload()}
+    catch{setError(enable?'Não foi possível ativar a preferência neste navegador.':'Não foi possível limpar o cache. Feche as outras abas do Nosso Filho e tente novamente. Se recarregar sem limpar, os dados já armazenados podem permanecer no navegador.');setReloadRequired(!enable);setBusy(false)}
+  }
+  return <Modal title="Economia de leituras" close={()=>{if(!busy&&!reloadRequired)close()}}>
+    <p>Cache persistente: <b>{trustedCache?'habilitado neste dispositivo':'desabilitado'}</b>. Em um dispositivo pessoal, o cache do Firebase pode reaproveitar dados entre abas e reconexões recentes.</p>
+    <p>Os nomes e avaliações podem permanecer no armazenamento local mesmo após sair. Só ative em aparelho ou navegador de confiança. A autorização continua sendo verificada no servidor.</p>
+    <p>O cache não elimina todas as leituras; uma desconexão prolongada pode exigir nova consulta. Alterar esta opção recarrega o app.</p>
+    {error&&<p className="form-error" role="alert">{error}</p>}
+    {!trustedCache&&!reloadRequired&&<button className="primary full" disabled={busy} onClick={()=>void configure(true)}>Ativar neste dispositivo pessoal</button>}
+    <div className="modal-actions cache-actions"><button className="secondary" disabled={busy} onClick={()=>void configure(false)}>{trustedCache?'Desativar e limpar cache':'Limpar cache local'}</button>{reloadRequired?<button className="secondary" onClick={()=>window.location.reload()}>Recarregar</button>:<button className="secondary" disabled={busy} onClick={close}>Fechar</button>}</div>
+  </Modal>
+}
+function Workspace({role,uid,demo,switchRole,managementOpen,closeManagement}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void}){
   const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState<'text'|'ibge'|false>(false)
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
@@ -57,7 +77,15 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
   const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
-  useEffect(()=>{if(demo)return;return watchNames(changes=>{setNames(old=>applyNameUpdates(old,changes));setLoading(false);setDataReady(true)},e=>{setError(errText(e));setDataReady(false);setLoading(false)})},[demo])
+  const [connectionAttempt,setConnectionAttempt]=useState(0),[connectionFailed,setConnectionFailed]=useState(false)
+  useEffect(()=>{
+    if(demo)return
+    setConnectionFailed(false);setDataReady(false)
+    return watchNames((changes,replace)=>{
+      setNames(old=>applyNameUpdates(replace?[]:old,changes));setLoading(false);setDataReady(true);setConnectionFailed(false)
+    },e=>{setError(errText(e));setConnectionFailed(true);setDataReady(false);setLoading(false)},
+    ()=>{setDataReady(false);setLoading(false)})
+  },[demo,connectionAttempt])
   useEffect(()=>{if(!success)return;const t=setTimeout(()=>setSuccess(''),3500);return()=>clearTimeout(t)},[success])
   const legacy=names.some(n=>!n.nameKey)
   const blocked=!dataReady||legacy||busy
@@ -72,10 +100,6 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     setPageSize(n);setPage(1)
     localStorage.setItem('nf-page-size',String(n))
   }
-  function reconcile(update:NameUpdate|undefined){
-    if(update)setNames(old=>applyNameUpdates(old,[update]))
-  }
-
   const reviewed=names.filter(n=>motherDecided(n.status)).length
   const count=(c:Category)=>names.filter(n=>inCategory(n.status,c)).length
   const myTurn=names.filter(n=>canReview(role,n.status)).length
@@ -85,15 +109,15 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
   }
   function applyLocal(n:NameRecord,action:Exclude<Action,'created'>,fields?:NameFields){
     const status=nextStatus(role,n.status,action)
-    setNames(old=>old.map(x=>x.id===n.id?{...x,...fields,nameKey:fields?nameKey(fields.name):x.nameKey,status,updatedAt:Date.now(),history:[...x.history,{action,role,uid,from:x.status,to:status,at:Date.now()}]}:x))
+    setNames(old=>old.map(x=>x.id===n.id?{...x,...fields,nameKey:fields?nameKey(fields.name):x.nameKey,status,updatedAt:Date.now(),history:[...x.history,{action,role,uid,from:x.status,to:status,at:Date.now(),...(fields?{fieldsAdded:fieldAdditions(x,fields)}:{})}]}:x))
   }
   async function save(fields:NameFields){
     const ok=await execute(async()=>{
       const data=validate(fields)
       if(names.some(n=>n.id!==(editing==='new'?null:editing?.id)&&nameKey(n.name)===nameKey(data.name)))throw new Error('Esse nome já está cadastrado.')
       if(editing==='new'){
-        if(demo){const now=Date.now();setNames(old=>[...old,{...data,nameKey:nameKey(data.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])}else reconcile(await createName(data,uid,role))
-      }else if(editing){if(demo)applyLocal(editing,'edited',data);else reconcile(await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data))}
+        if(demo){const now=Date.now();setNames(old=>[...old,{...data,nameKey:nameKey(data.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now,fieldsAdded:fieldAdditions({},data)}]}])}else await createName(data,uid,role)
+      }else if(editing){if(demo)applyLocal(editing,'edited',data);else await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data)}
     },editing==='new'?'Nome cadastrado em Não analisados.':'Nome salvo.')
     if(ok)setEditing(null)
   }
@@ -101,10 +125,10 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     setError('')
     const description=action==='defer'?'O nome ficará em análise até a mãe decidir se aprova ou rejeita.':action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
     const labels={defer:'Colocar em análise',approve:'Aprovar',reject:'Rejeitar',reopen:'Reavaliar'}
-    setConfirm({title:labels[action]+' '+n.name+'?',description,label:labels[action],danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else reconcile(await mutateName(n.id,n.status,n.updatedAt,action,uid,role))}})
+    setConfirm({title:labels[action]+' '+n.name+'?',description,label:labels[action],danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
   }
   function remove(n:NameRecord){
-    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.updatedAt);reconcile({id:n.id,record:null})}})
+    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.updatedAt);else setNames(old=>old.filter(x=>x.id!==n.id))}})
   }
   function exportCSV(){
     const escape=(value:string)=>'"'+(/^[\s]*[=+\-@\t\r\n]/.test(value)?"'"+value:value).replaceAll('"','""')+'"'
@@ -113,14 +137,17 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     const a=document.createElement('a');a.href=url;a.download='nomes-nosso-filho.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
   function newName(){if(blocked)return;setError('');setEditing('new')}
-  async function importOne(fields:NameFields){
-    if(!demo){reconcile(await createName(fields,uid,role));return}
+  async function importGroup(fields:NameFields[]):Promise<WriteResult>{
+    if(!demo)return importNamesGroup(fields,uid,role)
     const now=Date.now()
-    setNames(old=>[...old,{...fields,nameKey:nameKey(fields.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])
+    const records:NameRecord[]=fields.map(row=>({...row,nameKey:nameKey(row.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now,fieldsAdded:fieldAdditions({},row)}]}))
+    setNames(old=>[...old,...records])
+    return {created:fields.length,duplicates:0}
   }
   return <main className="workspace">
     {demo&&<div className="demo"><div><b>Modo demonstração</b><small>Dados temporários, sem sincronização.</small></div><div className="switch"><button className={role==='mother'?'selected':''} onClick={()=>switchRole('mother')}>Mãe</button><button className={role==='father'?'selected':''} onClick={()=>switchRole('father')}>Pai</button></div></div>}
     <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen('text')}}><Upload size={18}/> Importar nomes</button><button className="secondary" disabled={blocked||demo} onClick={()=>{setError('');setImportOpen('ibge')}}><Download size={18}/> Sincronizar IBGE</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
+    {!demo&&!dataReady&&!loading&&<div className="message error" role="status"><AlertCircle size={18}/><span>{connectionFailed?'Sincronização interrompida. Aguarde a normalização da conexão ou da cota.':'Aguardando confirmação do servidor. As alterações estão temporariamente bloqueadas.'}</span>{connectionFailed&&<button className="secondary" onClick={()=>{setError('');setLoading(true);setConnectionAttempt(n=>n+1)}}>Reconectar</button>}</div>}
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
     <section className="progress"><div className="progress-main"><small>Avaliação da mãe</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
     <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
@@ -133,7 +160,8 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.at)}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
     {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
-    {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importOne} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
+    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady}/></Modal>}
+    {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
     {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
     {surnameOpen&&<Modal title="Visualizar nome completo" close={()=>setSurnameOpen(false)}><form onSubmit={e=>{e.preventDefault();localStorage.setItem('nf-surname',surnameDraft.trim());setSurname(surnameDraft.trim());setSurnameOpen(false)}}><label>Sobrenomes<input value={surnameDraft} maxLength={150} onChange={e=>setSurnameDraft(e.target.value)} placeholder="Ex.: Dias de Carvalho Gama"/></label><p>Preferência salva somente neste dispositivo, sem alterar os nomes cadastrados.</p><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setSurnameOpen(false)}>Cancelar</button><button type="submit" className="primary">Salvar</button></div></form></Modal>}
@@ -159,7 +187,7 @@ function NameForm({initial,isNew,busy,error,save,close}:{initial:NameFields;isNe
   return <Modal title={isNew?'Cadastrar nome':'Editar nome'} close={close}><form onSubmit={submit} className="name-form"><label>Nome *<input autoFocus required maxLength={100} placeholder="Ex.: Francisco" value={fields.name} onChange={e=>change('name',e.target.value)}/><small>Somente um nome, sem espaços internos ou hífens.</small></label><label>Significado <small>(opcional)</small><input maxLength={250} placeholder="Significado do nome" value={fields.meaning} onChange={e=>change('meaning',e.target.value)}/></label><label>Origem <small>(opcional)</small><input maxLength={100} placeholder="Ex.: latim" value={fields.origin} onChange={e=>change('origin',e.target.value)}/></label><label>Observações <small>(opcional)</small><textarea rows={3} maxLength={1000} placeholder="O que torna o nome especial?" value={fields.notes} onChange={e=>change('notes',e.target.value)}/></label>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>Cancelar</button><button className="primary" disabled={busy} type="submit">{busy?'Salvando…':isNew?'Cadastrar':'Salvar'}</button></div></form></Modal>
 }
 type ImportResult={created:number;duplicates:number;failed:number;processed:number;error:string;checkpoint?:string}
-function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMode:'text'|'ibge';existing:NameRecord[];write:(fields:NameFields)=>Promise<void>;uid:string;role:Role;demo:boolean;close:()=>void}){
+function ImportModal({initialMode,existing,write,uid,role,demo,close,dataReady}:{initialMode:'text'|'ibge';existing:NameRecord[];write:(fields:NameFields[])=>Promise<WriteResult>;uid:string;role:Role;demo:boolean;close:()=>void;dataReady:boolean}){
   const [plan,setPlan]=useState<ImportPlan|null>(null),[source,setSource]=useState(''),[error,setError]=useState('')
   const [reading,setReading]=useState(false),[running,setRunning]=useState(false)
   const [result,setResult]=useState<ImportResult|null>(null)
@@ -178,7 +206,7 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMo
   }
   const prepare=(rows:NameFields[],label:string)=>{setSource(label);setPlan(planImport(rows,existing.map(n=>nameKey(n.name))));setResult(null);setError('')}
   async function queryIbge(){
-    if(!ingestion||ingestion.finished||demo)return
+    if(!ingestion||ingestion.finished||demo||!dataReady)return
     setReading(true);setError('');setPlan(null);setResult(null);setIbgeBatch(null)
     const controller=new AbortController()
     ibgeAbort.current=controller
@@ -197,7 +225,7 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMo
     try{prepare(await readImportFile(file),file.name)}catch(e){setError(errText(e))}finally{setReading(false)}
   }
   async function start(){
-    if(!plan||running||result)return
+    if(!plan||running||result||!dataReady)return
     if(mode==='ibge'&&(!ibgeBatch||!ingestion||ingestion.finished||ingestion.nextOffset!==ibgeBatch.start)){
       setError('O controle de ingestão mudou em outro dispositivo. Consulte o próximo lote.');return
     }
@@ -205,14 +233,14 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMo
     const r:ImportResult={created:0,duplicates:plan.duplicates,failed:0,processed:0,error:''}
     setResult({...r})
     try{
-      for(let i=0;i<plan.rows.length;i+=6){
-        const batch=plan.rows.slice(i,i+6)
-        await Promise.all(batch.map(async row=>{
-          try{await write(row);r.created++}
-          catch(e){if(e instanceof DuplicateNameError)r.duplicates++;else{r.failed++;r.error=errText(e)}}
-          finally{r.processed++;setResult({...r})}
-        }))
-        // Interrompe em caso de falha real; uma nova tentativa ignora o que já foi salvo.
+      for(let i=0;i<plan.rows.length;i+=importWriteGroupSize){
+        const group=plan.rows.slice(i,i+importWriteGroupSize)
+        try{
+          const saved=await write(group)
+          r.created+=saved.created;r.duplicates+=saved.duplicates
+        }catch(e){r.failed+=group.length;r.error=errText(e)}
+        finally{r.processed+=group.length;setResult({...r})}
+        // O grupo é atômico. Não continua consumindo cota depois de falhar.
         if(r.failed)break
       }
       if(mode==='ibge'&&ibgeBatch&&!r.failed){
@@ -238,15 +266,15 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMo
       {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até {ibgeBatchSize.toLocaleString('pt-BR')} posições por lote, sempre continuando da última posição concluída.</p>
       {demo?<small>O controle de ingestão exige uma conta autorizada no Firebase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confirme a publicação das regras desta versão.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
       <IbgeIngestionPanel ingestion={ingestion}/>
-      {!ingestion.finished&&<button className="secondary full" disabled={reading||running} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}
+      {!ingestion.finished&&<button className="secondary full" disabled={reading||running||!dataReady} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}
       <small>Nomes registrados por homens podem incluir nomes unissex. A fonte pode fornecer grafias sem acentos.</small>
       {reading&&ibgeProgress&&<div className="ibge-progress" role="status"><div className="track" role="progressbar" aria-label="Consulta IBGE" aria-valuemax={ibgeProgress.target} aria-valuenow={ibgeProgress.received}><div style={{width:ibgeProgress.received/ibgeProgress.target*100+'%'}}/></div><small>{ibgeProgress.received.toLocaleString('pt-BR')} de até {ibgeProgress.target.toLocaleString('pt-BR')} posições consultadas</small><button className="secondary full" onClick={()=>ibgeAbort.current?.abort()}>Cancelar consulta</button></div>}</>}
     </div>}
     {reading&&mode!=='ibge'&&<p role="status">Lendo arquivo…</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}
     {plan&&<div className="import-summary"><b>{source}</b>{mode==='ibge'&&ibgeBatch&&<small>{ibgeBatch.rows.length?'Posições '+(ibgeBatch.start+1).toLocaleString('pt-BR')+'–'+ibgeBatch.end.toLocaleString('pt-BR'):'Fim do ranking'}{ibgeBatch.total!==null?' de '+ibgeBatch.total.toLocaleString('pt-BR'):''}. {ibgeBatch.finished?'Último lote.':''}</small>}<div className="import-counts"><div><strong>{plan.total}</strong><small>Recebidos</small></div><div><strong>{plan.rows.length}</strong><small>Novos</small></div><div><strong>{plan.duplicates}</strong><small>Repetidos</small></div><div><strong>{plan.invalid}</strong><small>Inválidos</small></div></div>{!result&&!plan.rows.length&&<small>Nenhum nome novo válido encontrado.</small>}{!result&&plan.rows.length>0&&<small>Prévia: {plan.rows.slice(0,8).map(r=>r.name).join(', ')}{plan.rows.length>8?'…':''}</small>}</div>}
-    {result&&plan&&<div className="import-summary" role="status"><b>{running?'Processando…':result.failed||result.error?'Importação interrompida':'Importação concluída'}</b><div className="track" role="progressbar" aria-label="Progresso da importação" aria-valuemax={Math.max(1,plan.rows.length)} aria-valuenow={plan.rows.length?result.processed:result.checkpoint?1:0}><div style={{width:(plan.rows.length?result.processed/plan.rows.length*100:result.checkpoint?100:0)+'%'}}/></div><small>{result.processed} de {plan.rows.length} processados</small><p>{result.created} cadastrados · {result.duplicates} repetidos ignorados · {plan.invalid} inválidos · {result.failed} falharam · {plan.rows.length-result.processed} não processados.</p>{result.error&&<p className="form-error">{result.error} Confira a configuração e tente novamente; os nomes já cadastrados não serão repetidos.</p>}{result.checkpoint&&<small>{result.checkpoint}</small>}</div>}
-    <div className="modal-actions"><button className="secondary" disabled={running||reading} onClick={safeClose}>{result?'Fechar':'Cancelar'}</button>{result&&mode==='ibge'&&!running&&ingestion&&!ingestion.finished&&<button className="primary" onClick={()=>{setResult(null);setPlan(null);setError('');setIbgeBatch(null);setIbgeProgress(null)}}>{result.error||result.failed?'Retomar lote':'Próximo lote'}</button>}{!result&&<button className="primary" disabled={!plan||(!plan.rows.length&&mode!=='ibge')||running||reading||(mode==='ibge'&&(!ibgeBatch||!ingestion||ingestion.finished||ingestion.nextOffset!==ibgeBatch.start))} onClick={()=>void start()}>{mode==='ibge'?(plan?.rows.length?'Confirmar '+plan.rows.length+' novos nomes':'Concluir lote'):'Importar '+(plan?.rows.length??0)+' '+(plan?.rows.length===1?'nome':'nomes')}</button>}</div>
+    {result&&plan&&<div className="import-summary" role="status"><b>{running?'Processando…':result.failed||result.error?'Importação interrompida':'Importação concluída'}</b><div className="track" role="progressbar" aria-label="Progresso da importação" aria-valuemax={Math.max(1,plan.rows.length)} aria-valuenow={plan.rows.length?result.processed:result.checkpoint?1:0}><div style={{width:(plan.rows.length?result.processed/plan.rows.length*100:result.checkpoint?100:0)+'%'}}/></div><small>{result.processed} de {plan.rows.length} processados</small><p>{result.created} cadastrados · {result.duplicates} repetidos ignorados · {plan.invalid} inválidos · {result.failed} falharam · {plan.rows.length-result.processed} não processados.</p>{result.error&&<p className="form-error">{result.error} Os nomes já cadastrados não serão repetidos.</p>}{result.checkpoint&&<small>{result.checkpoint}</small>}</div>}
+    <div className="modal-actions"><button className="secondary" disabled={running||reading} onClick={safeClose}>{result?'Fechar':'Cancelar'}</button>{result&&mode==='ibge'&&!running&&ingestion&&!ingestion.finished&&<button className="primary" onClick={()=>{setResult(null);setPlan(null);setError('');setIbgeBatch(null);setIbgeProgress(null)}}>{result.error||result.failed?'Retomar lote':'Próximo lote'}</button>}{!result&&<button className="primary" disabled={!plan||(!plan.rows.length&&mode!=='ibge')||running||reading||!dataReady||(mode==='ibge'&&(!ibgeBatch||!ingestion||ingestion.finished||ingestion.nextOffset!==ibgeBatch.start))} onClick={()=>void start()}>{mode==='ibge'?(plan?.rows.length?'Confirmar '+plan.rows.length+' novos nomes':'Concluir lote'):'Importar '+(plan?.rows.length??0)+' '+(plan?.rows.length===1?'nome':'nomes')}</button>}</div>
   </Modal>
 }
 

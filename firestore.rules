@@ -36,11 +36,22 @@ service cloud.firestore {
     }
     function validEvent(e, before, after) {
       return e is map && e.keys().hasAll(['action','role','uid','from','to','at'])
-        && e.keys().hasOnly(['action','role','uid','from','to','at'])
+        && e.keys().hasOnly(['action','role','uid','from','to','at','fieldsAdded'])
         && e.uid == request.auth.uid && e.role == role()
         && e.from == before && e.to == after && e.at is timestamp
         && e.at >= request.time - duration.value(10,'m')
         && e.at <= request.time + duration.value(10,'m');
+    }
+    // A contagem de campos preenchidos só é registrada quando passa de vazio para preenchido.
+    // Eventos de clientes anteriores sem novos campos continuam compatíveis.
+    function validFieldAdditions(e, before, after) {
+      let added = {
+        'meaning': before.meaning == '' && after.meaning != '',
+        'origin': before.origin == '' && after.origin != '',
+        'notes': before.notes == '' && after.notes != ''
+      };
+      return ('fieldsAdded' in e && e.fieldsAdded == added)
+        || (!('fieldsAdded' in e) && !added.meaning && !added.origin && !added.notes);
     }
     function validTransition(action, before, after) {
       return (action == 'edited' && before == 'pending' && after == 'pending')
@@ -55,7 +66,8 @@ service cloud.firestore {
     function validCreate(d) {
       return validFields(d) && d.createdBy == request.auth.uid && d.createdAt == request.time
         && d.status == 'pending' && d.history.size() == 1
-        && validEvent(d.history[0], 'new', 'pending') && d.history[0].action == 'created';
+        && validEvent(d.history[0], 'new', 'pending') && d.history[0].action == 'created'
+        && validFieldAdditions(d.history[0], {'meaning':'','origin':'','notes':''}, d);
     }
     function validUpdate(beforeData, afterData) {
       let event = afterData.history[afterData.history.size() - 1];
@@ -63,6 +75,7 @@ service cloud.firestore {
         && afterData.history == beforeData.history.concat([event])
         && validEvent(event, beforeData.status, afterData.status)
         && validTransition(event.action, beforeData.status, afterData.status)
+        && validFieldAdditions(event, beforeData, afterData)
         && (event.action == 'edited'
           || afterData.diff(beforeData).affectedKeys().hasOnly(['status','updatedAt','history']));
     }

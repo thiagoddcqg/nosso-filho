@@ -3,8 +3,12 @@ export type Status = 'pending' | 'in_analysis' | 'mother_approved' | 'approved' 
 export type Action = 'created' | 'defer' | 'edited' | 'approve' | 'reject' | 'reopen'
 export type Category = 'all' | 'pending' | 'in_analysis' | 'mother_approved' | 'approved' | 'rejected'
 export interface NameFields { name: string; meaning: string; origin: string; notes: string }
+export type FieldAdditions = {meaning:boolean;origin:boolean;notes:boolean}
+export function fieldAdditions(before:Partial<NameFields>,after:NameFields):FieldAdditions {
+  return {meaning:!before.meaning&&!!after.meaning,origin:!before.origin&&!!after.origin,notes:!before.notes&&!!after.notes}
+}
 export interface Event {
-  action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number
+  action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number; fieldsAdded?:FieldAdditions
 }
 export interface NameRecord extends NameFields {
   id: string; nameKey?: string; status: Status; createdBy: string; createdAt: number; updatedAt: number; history: Event[]

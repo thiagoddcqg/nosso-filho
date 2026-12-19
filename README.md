@@ -92,6 +92,15 @@ As regras do Firestore validam papel, transição, campos e autor do evento. Atu
 
 ## 5. Desenvolvimento e atualização
 
+### Atualização 1.7.1 → 1.7.2
+
+- O aplicativo aproveita a assinatura ativa de nomes para receber alterações confirmadas, sem uma leitura adicional após cada cadastro ou avaliação. Busca, filtros, paginação, exportação e gestão continuam locais.
+- Importação em grupos atômicos de até 4 nomes (o lote do IBGE continua com até 100 posições). As regras validam a unicidade; apenas se houver possível colisão são consultados os índices do grupo.
+- Em caso de cota excedida, a importação para no primeiro grupo que falhar, sem avançar o cursor. Os grupos já concluídos permanecem cadastrados.
+- Em **Economia de leituras**, no rodapé, cada pessoa pode ativar voluntariamente o cache persistente para um dispositivo pessoal. Dados podem permanecer armazenados após sair, e o cache pode ser desativado/limpo. A autorização é sempre confirmada pelo servidor. Uma nova consulta completa ainda pode ocorrer após longo período desconectado; a primeira consulta lê a coleção inteira.
+- O ícone **Gestão de atividades** no topo apresenta indicadores diários por perfil, com gráficos de 7, 30 e 90 dias, calculados exclusivamente do histórico já carregado. Os campos opcionais preenchidos passam a ser registrados como eventos a partir desta versão; não é possível recuperar o detalhamento anterior. Analisados conta nomes distintos com decisão no dia; os demais indicadores contam eventos/campos. Nomes excluídos não estão no histórico.
+- Publique o novo `firestore.rules` antes de usar a versão 1.7.2; ambos os dispositivos devem atualizar. Não é necessário migrar os dados antigos.
+
 ### Atualização 1.7.0 → 1.7.1
 
 - A sincronização do IBGE passa a consultar até 100 posições por lote, com prévia e confirmação. Duplicatas e nomes inválidos continuam sendo ignorados, podendo resultar em menos de 100 inclusões.
