@@ -1,0 +1,139 @@
+# Nosso Filho
+
+Aplicação Web privada para os pais cadastrarem nomes masculinos para o bebê e escolherem juntos. O código é hospedado pelo GitHub Pages; os dados ficam no Cloud Firestore, restritos a dois perfis autorizados.
+
+## Sobre o repositório
+
+| Campo | Valor |
+|---|---|
+| Repository name | `nosso-filho` |
+| Description | Aplicação para cadastro e escolha compartilhada do nome do bebê, com aprovação em duas etapas. |
+| Visibility | Public (necessário para GitHub Pages no plano gratuito do GitHub) |
+| Add README | No, o projeto já contém |
+| Add .gitignore | None, o projeto já contém |
+| Add license | None (projeto pessoal, sem licença de distribuição escolhida) |
+| Topics (opcional) | `react`, `typescript`, `firebase`, `firestore`, `pwa`, `github-pages` |
+| Branch principal | `main` |
+
+**Importante:** o código público não significa dados públicos. A privacidade dos nomes depende das regras do Firestore e do cadastro dos dois UIDs. Não coloque dados de família, senhas, chaves de conta de serviço, tokens de administração ou listas de nomes no repositório.
+
+## 1. Criar o Firebase (plano Spark)
+
+1. Acesse [console.firebase.google.com](https://console.firebase.google.com/), clique em **Adicionar projeto** e informe `nosso-filho` ou um identificador disponível. O Google Analytics é opcional; não é necessário.
+2. No painel do projeto, clique em **Adicionar app** e escolha Web (ícone `</>`). Registre o app. Não é necessário ativar o Firebase Hosting.
+3. Copie o objeto `firebaseConfig` mostrado na configuração do SDK. Os campos necessários são `apiKey`, `authDomain`, `projectId` e `appId`; os outros campos fornecidos pelo Firebase podem ser mantidos.
+4. Abra **Authentication → Sign-in method** e ative **Google**. Informe o e-mail de suporte solicitado pelo console.
+5. Em **Authentication → Settings → Authorized domains**, adicione o domínio `SEU-USUARIO.github.io` (sem https, sem /nosso-filho). Caso pretenda testar localmente, adicione `localhost`. O domínio `firebaseapp.com` do projeto deve continuar autorizado.
+6. Abra **Firestore Database → Create database**, escolha a edição Standard, selecione a região disponível apropriada e inicie em modo de produção (não modo de teste).
+7. Em **Firestore Database → Rules**, copie integralmente o conteúdo de `firestore.rules` deste projeto e clique em **Publish**. Faça isso **antes** de compartilhar a aplicação.
+
+O plano gratuito Spark oferece cotas suficientes para o uso familiar pretendido; não ative o plano Blaze sem necessidade. Consulte [preços](https://firebase.google.com/pricing) e [cotas](https://firebase.google.com/docs/firestore/quotas).
+
+## 2. Publicar no GitHub Pages
+
+1. Crie um repositório vazio chamado `nosso-filho`, de acordo com a tabela acima.
+2. Extraia o ZIP. Abra a pasta `nosso-filho` pelo terminal. Ela deve conter `package.json` e a pasta oculta `.github`.
+3. No GitHub, abra o repositório e vá a **Settings → Secrets and variables → Actions → Variables → New repository variable**.
+4. Crie a variável **FIREBASE_CONFIG** e cole o objeto JSON de configuração Web indicado no passo 1. Exemplo (valores meramente ilustrativos):
+
+```json
+{"apiKey":"SUBSTITUA","authDomain":"SEU-PROJETO.firebaseapp.com","projectId":"SEU-PROJETO","appId":"SUBSTITUA"}
+```
+
+O console pode entregar um objeto JavaScript com propriedades sem aspas. Converta-o para JSON válido, com aspas duplas nos nomes das propriedades e nas strings. Não cole o texto `const firebaseConfig =`. Esta configuração do SDK Web é pública por natureza, inclusive quando embutida no build. Nunca forneça credenciais privilegiadas.
+
+5. Em **Settings → Pages → Build and deployment → Source**, escolha **GitHub Actions**.
+6. Envie os arquivos:
+
+```bash
+git init
+git add .
+git commit -m "feat: inicia aplicação Nosso Filho"
+git branch -M main
+git remote add origin https://github.com/SEU-USUARIO/nosso-filho.git
+git push -u origin main
+```
+
+7. Abra **Actions**, aguarde o workflow **Publicar no GitHub Pages** concluir e acesse o endereço exibido em **Settings → Pages**, que normalmente será `https://SEU-USUARIO.github.io/nosso-filho/`.
+
+Se o primeiro workflow executar antes das configurações, configure-as e use **Actions → Publicar no GitHub Pages → Run workflow** novamente. Sem configuração válida, a aplicação mostra apenas uma demonstração temporária e não acessa o banco.
+
+## 3. Autorizar os dois perfis (obrigatório)
+
+A aplicação não autoriza automaticamente usuários que fazem login. Qualquer pessoa que abra o endereço pode ver a tela de login, mas um usuário não autorizado não consegue ler nem gravar nomes. Para permitir exatamente duas contas:
+
+1. Abra o site e entre com sua conta Google. Na tela **Acesso aguardando autorização**, copie seu UID (ou veja-o em **Firebase Authentication → Users**).
+2. Em **Firestore Database → Data**, crie a coleção `members` se ainda não existir.
+3. Crie um documento cujo ID seja **exatamente o seu UID**. Adicione o campo `role`, tipo **string**, valor **father**.
+4. Peça à sua esposa que abra o site, entre com a conta Google dela e envie o UID. Crie outro documento em `members` com o UID dela e o campo `role`, tipo **string**, valor **mother**.
+5. O aplicativo observa o documento de perfil em tempo real e libera o acesso quando ele é criado. Se não liberar imediatamente, atualize o site.
+
+Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um administrador no console; o cliente não tem permissão para criar ou editar perfis. Para revogar acesso, exclua o documento `members/{uid}`. O acesso ao console do Firebase deve ficar restrito ao administrador.
+
+## 4. Fluxo da aplicação
+
+- Os dois podem cadastrar nomes, que começam em **Não analisados**.
+- Somente a mãe aprova ou rejeita na primeira etapa.
+- Somente o pai aprova ou rejeita um nome aprovado pela mãe.
+- O nome só chega a **Aprovados pelo casal** após as duas aprovações.
+- Nomes rejeitados são agrupados, mas a interface identifica quem rejeitou.
+- Os dois podem reabrir avaliações. O nome volta à primeira etapa da mãe e conserva o histórico.
+- Somente nomes pendentes podem ser editados. Se um nome avaliado precisar ser corrigido, reabra antes.
+- Os dois podem excluir definitivamente nomes pendentes ou rejeitados, mediante confirmação. A exclusão remove também o histórico.
+- Busca ignora maiúsculas e acentos; ordenação por nome ou data; filtros por etapa. O cadastro alerta para duplicados já conhecidos (sem garantia de unicidade em inserções simultâneas).
+- Significado, origem e observações são opcionais e inseridos manualmente.
+- Visualização opcional com sobrenomes (preferência local em cada dispositivo), tema claro/escuro e exportação de todos os nomes em CSV.
+
+As regras do Firestore validam papel, transição, campos e autor do evento. Atualizações e exclusões são transacionais, com checagem de alteração concorrente. Os timestamps de criação e última atualização são do servidor; as datas individuais do histórico vêm do dispositivo, validadas com tolerância de 10 minutos em relação ao servidor (mantenha o relógio automático ativado).
+
+## 5. Desenvolvimento e atualização
+
+Pré-requisito: Node.js 22.12+ (recomenda-se a versão 22 LTS).
+
+```bash
+npm ci
+npm run dev
+npm test
+npm run build
+npm run preview
+```
+
+Para usar o Firebase localmente, copie `.env.example` para `.env.local` e preencha `VITE_FIREBASE_CONFIG` com seu JSON. Sem configuração, use a demonstração **Experimentar a demonstração**: alterne entre os papéis Mãe/Pai e teste as aprovações. Os dados de demonstração são temporários e não são gravados no Firestore.
+
+Depois de alterar o código:
+
+```bash
+git add .
+git commit -m "feat: aprimora cadastro de nomes"
+git push
+```
+
+O GitHub Actions instala dependências, executa os testes do domínio, compila e publica automaticamente. Alterações nas regras precisam ser publicadas separadamente no Firebase (Rules → Publish). O fluxo de publicação não altera ou apaga os documentos do banco.
+
+### Teste opcional das regras do banco
+
+Com o JDK 25 ou superior instalado, execute `npm run test:rules`. O comando baixa a CLI do Firebase e executa o emulador **apenas local** com o projeto fictício `demo-nosso-filho`; não usa dados reais. Testa acesso de terceiros, restrição de papéis, sequência de aprovação, alteração indevida e reabertura.
+
+O teste unitário e o build foram executados na preparação do pacote. O teste do emulador foi incluído, mas não executado com sucesso no ambiente de preparação, pois a versão disponível do Java é 21, abaixo da necessária pela CLI indicada. Valide as regras com o emulador antes de usar dados reais.
+
+## 6. Celular e atualizações
+
+Abra o link pelo Chrome do Android e use o botão de instalação ou o menu **Adicionar à tela inicial/Instalar aplicativo**. No Safari do iPhone, use **Compartilhar → Adicionar à Tela de Início**. A PWA guarda apenas os recursos estáticos da interface; a leitura e gravação de dados precisam de internet. O modo demonstração não persiste os nomes. Se uma atualização não aparecer imediatamente, feche e reabra a aplicação conectada à internet.
+
+## Estrutura
+
+- `src/App.tsx` – interface, login, formulários e ações
+- `src/domain.ts` – regras de negócio e filtros
+- `src/data.ts` – sincronização e transações Firebase
+- `src/firebase.ts` – configuração do SDK
+- `src/styles.css` – layout responsivo e temas
+- `firestore.rules` – autorização e validação no banco
+- `firebase.json` – configuração local de regras/emulador
+- `tests/` – testes
+- `.github/workflows/deploy.yml` – CI/CD para Pages
+- `vite.config.ts` – build e PWA
+- `package-lock.json` – dependências reprodutíveis
+
+## Licença
+
+Projeto pessoal sem licença de distribuição definida. Se decidir liberar o código sob MIT ou outra licença, adicione a licença explicitamente. As bibliotecas de terceiros conservam suas respectivas licenças.

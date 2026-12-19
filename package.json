@@ -1,0 +1,37 @@
+{
+  "name": "nosso-filho",
+  "version": "1.0.0",
+  "description": "Aplicação privada para escolha compartilhada do nome do bebê",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-nosso-filho \"node tests/firestore.integration.mjs\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "firebase": "^13.5.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

@@ -1,0 +1,117 @@
+import { useState,useEffect,useRef,type ReactNode,type FormEvent } from 'react'
+import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, Copy, AlertCircle, Smartphone, ArrowDownUp } from 'lucide-react'
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
+import { doc,onSnapshot } from 'firebase/firestore'
+import { auth,db,provider } from './firebase'
+import { createName,mutateName,deleteName,watchNames } from './data'
+import { canDelete,canReview,categories,eventLabels,filterNames,inCategory,nextStatus,normalize,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
+
+const VERSION='1.0.0'
+const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
+const icons={all:List,pending:Clock,rejected:X,mother_approved:Heart,approved:CheckCheck}
+const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
+const errText=(e:unknown)=>{
+  const code=typeof e==='object'&&e&&'code' in e?String(e.code):''
+  const map:Record<string,string>={'auth/popup-blocked':'Permita as janelas de login no navegador e tente novamente.','auth/popup-closed-by-user':'Login cancelado. Tente novamente.','auth/unauthorized-domain':'Autorize este domínio no Firebase Authentication.','permission-denied':'Acesso negado. Confira seu perfil e as regras do Firestore.','unavailable':'Banco indisponível. Verifique a internet.'}
+  return map[code]||(e instanceof Error?e.message:'Não foi possível concluir a operação.')
+}
+function Modal({title,children,close}:{title:string;children:ReactNode;close:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null)
+  useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[])
+  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current)close()}}><div className="modal"><div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={close} aria-label="Fechar"><X size={20}/></button></div>{children}</div></dialog>
+}
+type InstallEvent=Event&{prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>}
+export default function App(){
+  const [theme,setTheme]=useState(()=>localStorage.getItem('nf-theme')==='light'?'light':'dark')
+  const [user,setUser]=useState<User|null>(null),[role,setRole]=useState<Role|null>(null)
+  const [loading,setLoading]=useState(!!auth),[checking,setChecking]=useState(false)
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false)
+  const [demo,setDemo]=useState(false),[demoRole,setDemoRole]=useState<Role>('mother')
+  const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false)
+  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nf-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#101c22':'#f4f6f2')},[theme])
+  useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,u=>{setUser(u);setRole(null);setChecking(!!u);setLoading(false);setError('');setCopied(false)},e=>{setError(errText(e));setLoading(false)})},[])
+  useEffect(()=>{if(!user||!db)return;return onSnapshot(doc(db,'members',user.uid),s=>{const r=s.data()?.role;setRole(r==='mother'||r==='father'?r:null);setChecking(false);setError('')},e=>{setError(errText(e));setChecking(false)})},[user])
+  useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
+  async function login(){if(!auth)return;setBusy(true);setError('');try{await signInWithPopup(auth,provider)}catch(e){setError(errText(e))}finally{setBusy(false)}}
+  async function logout(){try{if(demo)setDemo(false);else if(auth)await signOut(auth)}catch(e){setError(errText(e))}}
+  async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
+  const activeRole=demo?demoRole:role
+  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
+  {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':user!.uid} role={activeRole} uid={demo?'demo-'+demoRole:user!.uid} demo={demo} switchRole={setDemoRole}/>:
+  <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
+  {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Firebase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>Acesso aguardando autorização</b><p>Peça ao administrador para cadastrar seu UID na coleção members do Firestore.</p></div></div><div className="uid"><code>{user.uid}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.uid);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
+  <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
+  {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
+  <footer>Nosso Filho · v{VERSION}</footer></>
+}
+function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void}){
+  const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo)
+  const [category,setCategory]=useState<Category>('all'),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
+  const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([])
+  const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;run:()=>Promise<void>}|null>(null)
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
+  const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
+  useEffect(()=>{if(demo)return;return watchNames(n=>{setNames(n);setLoading(false)},e=>{setError(errText(e));setNames([]);setLoading(false)})},[demo])
+  useEffect(()=>{if(!success)return;const t=setTimeout(()=>setSuccess(''),3500);return()=>clearTimeout(t)},[success])
+  const visible=filterNames(names,query,category,sort)
+  const reviewed=names.filter(n=>n.status!=='pending').length
+  const count=(c:Category)=>names.filter(n=>inCategory(n.status,c)).length
+  const myTurn=names.filter(n=>canReview(role,n.status)).length
+  async function execute(fn:()=>Promise<void>,message:string){
+    setBusy(true);setError('');setSuccess('')
+    try{await fn();setSuccess(message);return true}catch(e){setError(errText(e));return false}finally{setBusy(false)}
+  }
+  function applyLocal(n:NameRecord,action:Exclude<Action,'created'>,fields?:NameFields){
+    const status=nextStatus(role,n.status,action)
+    setNames(old=>old.map(x=>x.id===n.id?{...x,...fields,status,updatedAt:Date.now(),history:[...x.history,{action,role,uid,from:x.status,to:status,at:Date.now()}]}:x))
+  }
+  async function save(fields:NameFields){
+    const ok=await execute(async()=>{
+      const data=validate(fields)
+      if(names.some(n=>n.id!==(editing==='new'?null:editing?.id)&&normalize(n.name)===normalize(data.name)))throw new Error('Esse nome já está cadastrado.')
+      if(editing==='new'){
+        if(demo){const now=Date.now();setNames(old=>[...old,{...data,id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])}else await createName(data,uid,role)
+        setCategory('pending');setQuery('')
+      }else if(editing){if(demo)applyLocal(editing,'edited',data);else await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data)}
+    },'Nome salvo.')
+    if(ok)setEditing(null)
+  }
+  function change(n:NameRecord,action:'approve'|'reject'|'reopen'){
+    setError('')
+    const description=action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
+    setConfirm({title:(action==='approve'?'Aprovar ':action==='reject'?'Rejeitar ':'Reavaliar ')+n.name+'?',description,label:action==='approve'?'Aprovar':action==='reject'?'Rejeitar':'Reabrir',danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
+  }
+  function remove(n:NameRecord){
+    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(demo)setNames(old=>old.filter(x=>x.id!==n.id));else await deleteName(n.id,n.status,n.updatedAt)}})
+  }
+  function exportCSV(){
+    const escape=(value:string)=>'"'+(/^[\s]*[=+\-@\t\r\n]/.test(value)?"'"+value:value).replaceAll('"','""')+'"'
+    const rows=[['Nome','Situação','Significado','Origem','Observações','Cadastro'],...filterNames(names,'','all','az').map(n=>[n.name,statuses[n.status],n.meaning,n.origin,n.notes,date(n.createdAt)])]
+    const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(escape).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8;'}))
+    const a=document.createElement('a');a.href=url;a.download='nomes-nosso-filho.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+  function newName(){setError('');setEditing('new')}
+  return <main className="workspace">
+    {demo&&<div className="demo"><div><b>Modo demonstração</b><small>Dados temporários, sem sincronização.</small></div><div className="switch"><button className={role==='mother'?'selected':''} onClick={()=>switchRole('mother')}>Mãe</button><button className={role==='father'?'selected':''} onClick={()=>switchRole('father')}>Pai</button></div></div>}
+    <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><button className="primary" onClick={newName}><Plus size={21}/> Novo nome</button></section>
+    <section className="progress"><div className="progress-main"><small>Avaliação da mãe</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
+    <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>setCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
+    <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions"><button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
+    <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado ou origem…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>setQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>setSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
+    {error&&<div className="message error" role="alert"><AlertCircle size={18}/><span>{error}</span><button className="plain" onClick={()=>setError('')} aria-label="Dispensar"><X size={17}/></button></div>}
+    {success&&<div className="message success" role="status"><Check size={18}/>{success}</div>}
+    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{visible.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}{(n.meaning||n.origin)&&<p>{[n.meaning,n.origin].filter(Boolean).join(' · ')}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canReview(role,n.status)&&<><button className="reject" disabled={busy} onClick={()=>change(n,'reject')}><X size={17}/> Rejeitar</button><button className="approve" disabled={busy} onClick={()=>change(n,'approve')}><Check size={18}/> Aprovar</button></>}{n.status==='pending'&&<button className="icon-btn small" aria-label={'Editar '+n.name} title="Editar" onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/></button>}{n.status!=='pending'&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico e detalhes" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
+    {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.at)}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
+    </section>
+    {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
+    {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
+    {surnameOpen&&<Modal title="Visualizar nome completo" close={()=>setSurnameOpen(false)}><form onSubmit={e=>{e.preventDefault();localStorage.setItem('nf-surname',surnameDraft.trim());setSurname(surnameDraft.trim());setSurnameOpen(false)}}><label>Sobrenomes<input value={surnameDraft} maxLength={150} onChange={e=>setSurnameDraft(e.target.value)} placeholder="Ex.: Dias de Carvalho Gama"/></label><p>Preferência salva somente neste dispositivo, sem alterar os nomes cadastrados.</p><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setSurnameOpen(false)}>Cancelar</button><button type="submit" className="primary">Salvar</button></div></form></Modal>}
+  </main>
+}
+function NameForm({initial,isNew,busy,error,save,close}:{initial:NameFields;isNew:boolean;busy:boolean;error:string;save:(x:NameFields)=>Promise<void>;close:()=>void}){
+  const [fields,setFields]=useState<NameFields>({name:initial.name,meaning:initial.meaning,origin:initial.origin,notes:initial.notes})
+  const change=(k:keyof NameFields,v:string)=>setFields(old=>({...old,[k]:v}))
+  const submit=(e:FormEvent)=>{e.preventDefault();void save(fields)}
+  return <Modal title={isNew?'Cadastrar nome':'Editar nome'} close={close}><form onSubmit={submit} className="name-form"><label>Nome *<input autoFocus required maxLength={100} placeholder="Ex.: Francisco" value={fields.name} onChange={e=>change('name',e.target.value)}/></label><label>Significado <small>(opcional)</small><input maxLength={250} placeholder="Significado do nome" value={fields.meaning} onChange={e=>change('meaning',e.target.value)}/></label><label>Origem <small>(opcional)</small><input maxLength={100} placeholder="Ex.: latim" value={fields.origin} onChange={e=>change('origin',e.target.value)}/></label><label>Observações <small>(opcional)</small><textarea rows={3} maxLength={1000} placeholder="O que torna o nome especial?" value={fields.notes} onChange={e=>change('notes',e.target.value)}/></label>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>Cancelar</button><button className="primary" disabled={busy} type="submit">{busy?'Salvando…':isNew?'Cadastrar':'Salvar'}</button></div></form></Modal>
+}

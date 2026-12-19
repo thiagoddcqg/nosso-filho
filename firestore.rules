@@ -1,0 +1,67 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function memberPath() {
+      return /databases/$(database)/documents/members/$(request.auth.uid);
+    }
+    function role() { return get(memberPath()).data.role; }
+    function member() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && exists(memberPath()) && role() in ['mother', 'father'];
+    }
+    function validFields(d) {
+      return d.keys().hasAll(['name','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
+        && d.keys().hasOnly(['name','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.meaning is string && d.meaning.size() <= 250
+        && d.origin is string && d.origin.size() <= 100
+        && d.notes is string && d.notes.size() <= 1000
+        && d.status in ['pending','mother_approved','approved','rejected_mother','rejected_father']
+        && d.createdBy is string && d.createdAt is timestamp && d.updatedAt == request.time
+        && d.history is list && d.history.size() >= 1;
+    }
+    function validEvent(e, before, after) {
+      return e is map && e.keys().hasAll(['action','role','uid','from','to','at'])
+        && e.keys().hasOnly(['action','role','uid','from','to','at'])
+        && e.uid == request.auth.uid && e.role == role()
+        && e.from == before && e.to == after && e.at is timestamp
+        && e.at >= request.time - duration.value(10,'m')
+        && e.at <= request.time + duration.value(10,'m');
+    }
+    function validTransition(action, before, after) {
+      return (action == 'edited' && before == 'pending' && after == 'pending')
+        || (action == 'reopen' && before != 'pending' && after == 'pending')
+        || (role() == 'mother' && before == 'pending'
+          && ((action == 'approve' && after == 'mother_approved') || (action == 'reject' && after == 'rejected_mother')))
+        || (role() == 'father' && before == 'mother_approved'
+          && ((action == 'approve' && after == 'approved') || (action == 'reject' && after == 'rejected_father')));
+    }
+    function validCreate(d) {
+      return validFields(d) && d.createdBy == request.auth.uid && d.createdAt == request.time
+        && d.status == 'pending' && d.history.size() == 1
+        && validEvent(d.history[0], 'new', 'pending') && d.history[0].action == 'created';
+    }
+    function validUpdate(beforeData, afterData) {
+      let event = afterData.history[afterData.history.size() - 1];
+      return validFields(afterData) && afterData.createdAt == beforeData.createdAt && afterData.createdBy == beforeData.createdBy
+        && afterData.history == beforeData.history.concat([event])
+        && validEvent(event, beforeData.status, afterData.status)
+        && validTransition(event.action, beforeData.status, afterData.status)
+        && (event.action == 'edited'
+          || afterData.diff(beforeData).affectedKeys().hasOnly(['status','updatedAt','history']));
+    }
+    match /members/{uid} {
+      // Os dois perfis são criados somente pelo administrador no console.
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+    match /names/{id} {
+      allow read: if member();
+      allow create: if member() && validCreate(request.resource.data);
+      allow update: if member() && validUpdate(resource.data, request.resource.data);
+      allow delete: if member() && resource.data.status in ['pending','rejected_mother','rejected_father'];
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
