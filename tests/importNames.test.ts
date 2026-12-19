@@ -3,11 +3,11 @@ import {parseTable,parseTextList,planImport,readImportFile} from '../src/importN
 import {nameKey} from '../src/domain'
 import {seedNames} from './fixtures/initialNames'
 describe('importação em lote',()=>{
-  it('preserva a validação de uma carga de 500 registros (fixture exclusiva de testes)',()=>{
+  it('separa os 425 nomes simples dos 75 compostos na carga inicial de 500',()=>{
     const p=planImport(parseTextList(seedNames.join('\n')),[])
-    expect(p.total).toBe(500);expect(p.rows.length).toBe(500)
-    expect(p.duplicates).toBe(0);expect(p.invalid).toBe(0)
-    expect(planImport(p.rows,p.rows.map(r=>nameKey(r.name))).duplicates).toBe(500)
+    expect(p.total).toBe(500);expect(p.rows.length).toBe(425)
+    expect(p.duplicates).toBe(0);expect(p.invalid).toBe(75)
+    expect(planImport(p.rows,p.rows.map(r=>nameKey(r.name))).duplicates).toBe(425)
   })
   it('reconhece colunas e preserva dados opcionais, contando duplicados e inválidos',()=>{
     const rows=parseTable([['Nome','Significado','Origem','Observações'],[' João ','','',null],['JOAO','','',''],['Miguel','','',''],['André','Coragem','Grego',''],['1','','','']])
@@ -16,16 +16,24 @@ describe('importação em lote',()=>{
     expect(p.rows.map(r=>r.name)).toEqual(['João','André'])
     expect(p.rows[1].origin).toBe('Grego')
   })
-  it('lê listas coladas em texto com diferentes separadores e preserva nomes compostos',()=>{
+  it('lê listas coladas em texto com diferentes separadores sem dividir nomes compostos em nomes simples',()=>{
     const rows=parseTextList(' Francisco\r\nMiguel, João Pedro; Gabriel\n\n  Mateus  ')
     expect(rows.map(r=>r.name)).toEqual(['Francisco','Miguel','João Pedro','Gabriel','Mateus'])
     expect(rows.every(r=>!r.meaning&&!r.origin&&!r.notes)).toBe(true)
   })
   it('ignora duplicatas da lista colada e do banco, e contabiliza inválidos',()=>{
     const p=planImport(parseTextList('João Pedro\nJOAO   PEDRO\nMiguel\nRafael\n123'),['miguel'])
-    expect(p.rows.map(r=>r.name)).toEqual(['João Pedro','Rafael'])
-    expect(p.duplicates).toBe(2)
-    expect(p.invalid).toBe(1)
+    expect(p.rows.map(r=>r.name)).toEqual(['Rafael'])
+    expect(p.duplicates).toBe(1)
+    expect(p.invalid).toBe(3)
+  })
+  it('ignora compostos e hífens na importação de texto e de planilha',()=>{
+    const text=planImport(parseTextList('João Pedro;João-Pedro;João'),[])
+    const table=planImport(parseTable([['Nome'],['João Pedro'],['João-Pedro'],['João']]),[])
+    for(const p of [text,table]) {
+      expect(p.invalid).toBe(2)
+      expect(p.rows.map(r=>r.name)).toEqual(['João'])
+    }
   })
   it('recusa lista vazia e lista acima do limite',()=>{
     expect(()=>parseTextList(' ; , \n ')).toThrow()

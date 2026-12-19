@@ -48,10 +48,11 @@ export function inCategory(status: Status, category: Category) {
   return category === 'all' || (category === 'rejected' ? status.startsWith('rejected_') : status === category)
 }
 export function canDelete(status: Status) { return status === 'pending' || status.startsWith('rejected_') }
+export const isSimpleName = (name: string) => name.length > 0 && !/[^A-Za-zÀ-ÖØ-öø-ÿ]/.test(name)
 export function validate(fields: NameFields): NameFields {
   const result = { name: cleanName(fields.name), meaning: fields.meaning.trim(), origin: fields.origin.trim(), notes: fields.notes.trim() }
   if (!result.name || result.name.length > 100) throw new Error('Informe um nome de até 100 caracteres.')
-  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ]+(?:[ '-][A-Za-zÀ-ÖØ-öø-ÿ]+)*$/.test(result.name)) throw new Error('Use letras latinas, espaços, hífens ou apóstrofos no nome.')
+  if (!isSimpleName(result.name)) throw new Error('Informe apenas um nome simples, usando letras, sem espaços internos, hífens ou apóstrofos.')
   if (result.meaning.length > 250 || result.origin.length > 100 || result.notes.length > 1000) throw new Error('Um dos campos excede o limite de caracteres.')
   return result
 }

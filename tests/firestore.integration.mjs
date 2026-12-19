@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import {seedNames} from './fixtures/initialNames.ts'
-import {nameKey} from '../src/domain.ts'
+import {nameKey,isSimpleName} from '../src/domain.ts'
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing'
 import {doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, runTransaction, getDocs, collection} from 'firebase/firestore'
 const projectId='demo-nosso-filho'
@@ -36,6 +36,9 @@ try {
   await assertFails(setDoc(doc(mother,'nameKeys','orfao'),{nameId:'nao-existe'}))
   await assertFails(create(mother,'fake','mother-test','mother','Francisco','falso'))
   await assertFails(create(mother,'fake2','mother-test','mother',' João','joao'))
+  await assertFails(create(mother,'compound1','mother-test','mother','João Pedro','joao pedro'))
+  await assertFails(create(father,'compound2','father-test','father','João-Pedro','joao-pedro'))
+  await assertFails(create(mother,'compound3','mother-test','mother',"D'Artagnan","d'artagnan"))
   await assertSucceeds(create(mother,'n1','mother-test','mother'))
   await assertFails(create(father,'n2','father-test','father','FRANCISCO','francisco'))
   await assertSucceeds(create(mother,'joao','mother-test','mother','JOÃO','joao'))
@@ -57,6 +60,7 @@ try {
     return b.commit()
   }
   await assertFails(rename('Francisco','francisco'))
+  await assertFails(rename('João Pedro','joao pedro'))
   await assertSucceeds(rename('Gabriel','gabriel'))
   await assertSucceeds(create(father,'joao3','father-test','father','João','joao'))
   await assertSucceeds(remove(mother,'joao','gabriel'))
@@ -77,7 +81,7 @@ try {
   await assertFails(deleteDoc(f))
   await assertSucceeds(remove(father,'n1','francisco'))
   await assertSucceeds(create(father,'n3','father-test','father','Francisco','francisco'))
-  // Carga real no emulador: 500 sugestões, com as mesmas transações do app.
+  // Carga real no emulador: apenas os 425 nomes simples da fixture histórica.
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async context=>{
     const db=context.firestore()
@@ -93,12 +97,13 @@ try {
       return true
     })
   }
-  for(let i=0;i<seedNames.length;i+=6){
-    const results=await Promise.all(seedNames.slice(i,i+6).map((n,j)=>transactionalCreate(mother,'seed-'+(i+j),'mother-test','mother',n)))
+  const simpleNames=seedNames.filter(isSimpleName)
+  for(let i=0;i<simpleNames.length;i+=6){
+    const results=await Promise.all(simpleNames.slice(i,i+6).map((n,j)=>transactionalCreate(mother,'seed-'+(i+j),'mother-test','mother',n)))
     if(results.some(v=>!v))throw new Error('Sugestão repetida durante a carga.')
   }
   const result=await getDocs(collection(father,'names'))
-  if(result.size!==500 || result.docs.some(d=>d.data().status!=='pending'))throw new Error('Carga incompleta.')
+  if(result.size!==425 || result.docs.some(d=>d.data().status!=='pending'))throw new Error('Carga incompleta.')
   if(await transactionalCreate(father,'repeat','father-test','father','JOAO'))throw new Error('Carga aceitou João duplicado.')
-  console.log('Testes de integração das regras do Firestore passaram, incluindo carga de 500 nomes.')
+  console.log('Testes de integração das regras do Firestore passaram, incluindo carga de 425 nomes simples.')
 } finally { await env.cleanup() }

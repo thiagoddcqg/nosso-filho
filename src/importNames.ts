@@ -13,7 +13,7 @@ export function planImport(rows: NameFields[], keys: Iterable<string>): ImportPl
   }
   return {rows:valid,duplicates,invalid,total:rows.length}
 }
-/** Cada linha, vírgula ou ponto e vírgula separa nomes; espaços internos são preservados. */
+/** Cada linha, vírgula ou ponto e vírgula separa nomes; espaços internos não são separadores: nomes compostos são rejeitados na validação. */
 export function parseTextList(text: string): NameFields[] {
   const names = text.split(/[\r\n,;]+/).map(n=>n.trim()).filter(Boolean)
   if (!names.length) throw new Error('Cole pelo menos um nome.')

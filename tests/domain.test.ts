@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canReview,canDelete,inCategory,normalize,nameKey,validate,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canReview,canDelete,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
@@ -29,7 +29,8 @@ describe('fluxo de escolha',()=>{
     expect(filterNames(records,'','all','az').map(n=>n.name)).toEqual(['Gabriel','João'])
   })
   it('valida campos',()=>{
-    expect(validate({name:' João  Pedro ',meaning:'',origin:'',notes:''}).name).toBe('João Pedro')
+    expect(validate({name:' João ',meaning:'',origin:'',notes:''}).name).toBe('João')
+    expect(validate({name:'Joa\u0303o',meaning:'',origin:'',notes:''}).name).toBe('João')
     expect(()=>validate({name:' ',meaning:'',origin:'',notes:''})).toThrow()
   })
 })
@@ -39,6 +40,13 @@ describe('unicidade de nomes',()=>{
     expect(['João Pedro',' JOAO  PEDRO ','Joa\u0303o Pedro'].map(nameKey)).toEqual(['joao pedro','joao pedro','joao pedro'])
     expect(nameKey('Gonçalo')).toBe('goncalo')
     expect(nameKey('Mateus')).not.toBe(nameKey('Matheus'))
+  })
+  it('permite apenas nomes simples, incluindo letras acentuadas',()=>{
+    for(const name of ['João','Francisco','Álvaro','André'])expect(isSimpleName(name)).toBe(true)
+    for(const name of ['João Pedro','João-Pedro','João\tPedro','João\nPedro','João\u00a0Pedro',"D'Artagnan",'João1','João\n','']) {
+      expect(isSimpleName(name)).toBe(false)
+      if(name!=='João\n')expect(()=>validate({name,meaning:'',origin:'',notes:''})).toThrow()
+    }
   })
   it('rejeita caracteres que não podem compor nomes',()=>{
     for(const name of ['Ana/João','João 1','-Pedro','A  -B'])expect(()=>validate({name,meaning:'',origin:'',notes:''})).toThrow()

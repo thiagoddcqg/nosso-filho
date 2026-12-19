@@ -11,3 +11,6 @@ firestore-debug.log*
 .DS_Store
 coverage/
 service-account*.json
+
+backup-nomes-compostos-*.json
+__pycache__/

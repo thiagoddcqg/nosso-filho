@@ -20,11 +20,12 @@ service cloud.firestore {
     function keyPath(key) { return /databases/$(database)/documents/nameKeys/$(key); }
     function namePath(id) { return /databases/$(database)/documents/names/$(id); }
     function heldBy(key, id) { return getAfter(keyPath(key)).data.nameId == id; }
+    function simpleName(name) { return name is string && name.matches("^[A-Za-zÀ-ÖØ-öø-ÿ]+$"); }
     function validFields(d) {
       return d.keys().hasAll(['name','nameKey','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
         && d.keys().hasOnly(['name','nameKey','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 100
-        && d.name.matches("^[A-Za-zÀ-ÖØ-öø-ÿ]+([ '-][A-Za-zÀ-ÖØ-öø-ÿ]+)*$")
+        && simpleName(d.name)
         && d.nameKey is string && d.nameKey == canonicalName(d.name)
         && d.meaning is string && d.meaning.size() <= 250
         && d.origin is string && d.origin.size() <= 100

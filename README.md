@@ -82,25 +82,46 @@ Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um admini
 - Os dois podem excluir definitivamente nomes pendentes ou rejeitados, mediante confirmação. A exclusão remove também o histórico.
 - Busca ignora maiúsculas e acentos; ordenação por nome ou data; filtros por etapa. A unicidade é validada pelo banco, incluindo inclusões simultâneas e edição de nomes pendentes. João e joao são equivalentes; Mateus e Matheus são nomes distintos.
 - Significado, origem e observações são opcionais e podem ser inseridos manualmente ou importados.
-- Colagem direta de até 5.000 nomes: Importar nomes → Colar nomes → cole um nome por linha (ou separados por vírgula ou ponto e vírgula) → Analisar lista → Importar. Nomes compostos são preservados; significados, origens e observações ficam vazios.
-- Importação de CSV UTF-8 e Excel .xlsx (primeira aba), com cabeçalho Nome e colunas opcionais Significado, Origem e Observações. Todos os nomes novos iniciam como pendentes. A carga ignora repetidos e inválidos, sem sobrescrever registros. Até 5.000 linhas por arquivo (5 MB); durante a carga mantenha a janela aberta. Se houver erro, tente novamente: o índice impede repetir os registros já salvos.
+- Colagem direta de até 5.000 nomes: Importar nomes → Colar nomes → cole um nome por linha (ou separados por vírgula ou ponto e vírgula) → Analisar lista → Importar. Nomes compostos e nomes com caracteres diferentes de letras latinas são ignorados; significados, origens e observações ficam vazios.
+- Importação de CSV UTF-8 e Excel .xlsx (primeira aba), com cabeçalho Nome e colunas opcionais Significado, Origem e Observações. Todos os nomes novos iniciam como pendentes. A carga ignora repetidos, compostos e inválidos, sem sobrescrever registros. Até 5.000 linhas por arquivo (5 MB); durante a carga mantenha a janela aberta. Se houver erro, tente novamente: o índice impede repetir os registros já salvos.
 - A coleção nameKeys é criada automaticamente; não crie nem altere seus documentos manualmente. Ela reserva um nome mesmo quando rejeitado. A exclusão definitiva libera a chave.
+- Somente prenomes simples são aceitos, com letras latinas e acentos, sem espaços internos, hífens ou apóstrofos. Os registros antigos fora desse padrão devem ser removidos por uma migração administrativa separada, que remove seus históricos, inclusive se já avaliados. Os nomes simples não são afetados.
 - Visualização opcional com sobrenomes (preferência local em cada dispositivo), tema claro/escuro e exportação de todos os nomes em CSV.
 
 As regras do Firestore validam papel, transição, campos e autor do evento. Atualizações e exclusões são transacionais, com checagem de alteração concorrente. Os timestamps de criação e última atualização são do servidor; as datas individuais do histórico vêm do dispositivo, validadas com tolerância de 10 minutos em relação ao servidor (mantenha o relógio automático ativado).
 
 ## 5. Desenvolvimento e atualização
 
-### Atualização 1.1.0 ou 1.2.0 → 1.3.0
+### Atualização 1.1.0, 1.2.0 ou 1.3.0 → 1.4.0
 
-Substitua os arquivos do repositório pelos desta versão e publique no GitHub Pages. Nenhuma mudança no Firestore é necessária se as regras da v1.1.0 já foram publicadas. Dados e avaliações são preservados. A v1.3.0 remove a opção de carregar as 500 sugestões iniciais da interface, sem remover registros do banco. A lista histórica existe apenas como referência para testes automatizados.
+1. No Firebase Console, Firestore → Regras, substitua todo o conteúdo pelo arquivo `firestore.rules` desta versão e publique. O bloqueio de compostos também precisa ser aplicado no banco.
+2. Substitua os arquivos do repositório e publique no GitHub Pages (commit e push).
+3. Execute a migração administrativa descrita abaixo. Nenhum nome é apagado automaticamente durante a atualização. A lista inicial de 500 continha 75 nomes compostos.
+4. A opção de carregar as 500 sugestões iniciais continua removida. A lista histórica existe apenas como fixture de teste.
 
-### Atualização 1.0.0 → 1.3.0 (banco ainda sem nomes)
+#### Migração única de nomes compostos
+
+Abra o Google Cloud Shell com sua conta administradora do projeto `nosso-filho-9a5a8`. Envie o arquivo `scripts/migrar_nomes_simples.py` ao Cloud Shell (não precisa instalar dependências). Confirme a conta ativa com `gcloud auth list`. Execute:
+
+```bash
+python3 migrar_nomes_simples.py
+```
+
+O modo padrão é somente leitura. Confira os nomes e a quantidade. Se estiver correto, execute:
+
+```bash
+python3 migrar_nomes_simples.py --apply
+```
+
+O script pedirá confirmação digitando o ID do projeto. Ele cria um backup JSON dos registros e índices afetados antes de modificar o banco, e exclui cada nome e seu índice no mesmo commit atômico, com pré-condições de versão. Guarde o backup em local privado, não publique no GitHub. Se algum índice não corresponder ao documento ou houver alteração concorrente, a migração aborta sem excluir pares inconsistentes. Em caso de interrupção, execute a simulação novamente. O administrador precisa ter acesso IAM de leitura e exclusão no Firestore. O script não altera `members` nem os nomes simples.
+
+
+### Atualização 1.0.0 → 1.4.0 (banco ainda sem nomes)
 
 1. Confira se não há documentos em `names`. O cadastro de autorização `members` deve ser mantido.
 2. No Firebase Console, Firestore → Regras, substitua todo o conteúdo pelo novo arquivo `firestore.rules` e publique. Confira se a publicação foi aceita. A interface antiga ficará temporariamente impedida de cadastrar nomes.
 3. Mescle os arquivos desta versão no repositório existente (preserve .git e a configuração do GitHub Actions). Faça commit e push para main; aguarde a publicação do site.
-4. Reabra o site. Confirme que aparece v1.3.0. Cadastre um nome de teste e tente cadastrá-lo de novo com outra caixa/acento. Exclua o nome de teste pela aplicação caso deseje.
+4. Reabra o site. Confirme que aparece v1.4.0. Cadastre um nome de teste e tente cadastrá-lo de novo com outra caixa/acento. Exclua o nome de teste pela aplicação caso deseje.
 5. Clique em Importar nomes e cole sua lista ou selecione um arquivo. Acompanhe o resultado.
 
 A atualização foi preparada para banco sem nomes. Se houver registros antigos sem `nameKey`, não publique/importe até realizar migração de índices; o aplicativo bloqueia as alterações quando encontra esses registros. Não remova `members`. As regras têm efeito sobre clientes Firebase, não sobre o Console administrativo ou Admin SDK (não utilize esses caminhos para inserir nomes sem transação equivalente).
@@ -131,7 +152,7 @@ O GitHub Actions instala dependências, executa os testes do domínio, compila e
 
 Com o JDK 21 ou superior instalado, execute `npm run test:rules`. O comando baixa a CLI do Firebase e executa o emulador **apenas local** com o projeto fictício `demo-nosso-filho`; não usa dados reais. Testa acesso de terceiros, restrição de papéis, sequência de aprovação, alteração indevida, reabertura e o índice de unicidade (concorrência, alteração, exclusão e tentativa de contornar o índice).
 
-Na preparação da v1.3.0, os 14 testes unitários e o build de produção foram executados com sucesso. Na v1.1.0, os testes no emulador do Firestore (incluindo uma carga de 500 nomes únicos e tentativas de duplicidade) passaram; as regras permanecem iguais na v1.3.0. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
+Na v1.4.0, os testes incluem a rejeição de nomes compostos, a separação da carga histórica em 425 nomes simples e 75 compostos e as regras do Firestore no emulador. A migração administrativa foi validada no emulador com registros fictícios, incluindo seleção, consistência de índices, pré-condições, preservação dos nomes simples e reexecução sem exclusões. Para repetir esse teste, execute `python3 tests/migration.integration.py` com o emulador local ativo e FIRESTORE_EMULATOR_HOST definido. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
 
 ## 6. Celular e atualizações
 
