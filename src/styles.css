@@ -39,3 +39,22 @@
 .offline-entry button{margin-top:.7rem}
 .local-status{display:flex;align-items:center;gap:.4rem;color:var(--amber);font-size:.85rem;font-weight:600;margin:.75rem 0}
 .local-conflict{color:var(--red)}
+/* Progresso diário local: segmentos da mesma barra somam o total, sem duplicação. */
+.management-offline-notice{background:var(--surface2);border:1px solid var(--amber);border-radius:12px;padding:12px;display:grid;gap:5px}
+.management-offline-notice b{color:var(--amber);font-size:14px}.management-offline-notice p{font-size:12px;line-height:1.5}
+.management-sync-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.management-sync-summary>div{border:1px solid var(--line);background:var(--surface2);border-radius:12px;display:grid;gap:5px;padding:12px;min-width:0}
+.management-sync-summary small{font-size:12px;line-height:1.25;color:inherit;overflow-wrap:anywhere}
+.management-sync-summary strong{font-size:26px;line-height:1.1;letter-spacing:-.05em}
+.management .confirmed{color:var(--green)}.management .pending{color:var(--amber)}.management .conflicted{color:var(--red)}
+.activity-breakdown{display:flex;flex-wrap:wrap;gap:3px 9px;font-size:11px;line-height:1.35}
+.management-metric .activity-breakdown{flex-direction:column;gap:3px}
+.activity-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:12px;color:var(--muted)}
+.activity-legend>span{display:inline-flex;align-items:center;gap:6px}
+.activity-swatch{display:inline-block;width:10px;height:10px;border-radius:2px}
+.activity-swatch.confirmed,.activity-segment.confirmed{background:var(--accent)}
+.activity-swatch.pending,.activity-segment.pending{background:var(--amber)}
+.activity-bar.stacked{display:flex;flex-direction:column-reverse;background:transparent}
+.activity-segment{min-height:0;width:100%}.activity-segment:last-of-type{border-radius:4px 4px 0 0}
+.table-breakdown{display:flex;flex-direction:column;gap:3px;font-size:10px;white-space:nowrap;margin-top:4px}
+@media(max-width:360px){.management-sync-summary>div{padding:8px}.management-sync-summary strong{font-size:22px}.management-sync-summary small{font-size:11px}}

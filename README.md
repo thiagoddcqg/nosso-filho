@@ -231,3 +231,12 @@ Projeto pessoal sem licença de distribuição definida. Se decidir liberar o c�
 - O histórico registra o momento local da avaliação (`performedAt`) e o momento de sincronização (`at`). O painel considera apenas eventos confirmados e atribui a atividade à data da avaliação.
 - Os dados locais permanecem no dispositivo após logout e não são uma cópia de segurança permanente. Não limpe os dados do navegador, desinstale o app ou use modo anônimo enquanto houver pendências. A autorização offline utiliza o último perfil conhecido; eventual revogação só é detectada quando o servidor volta a responder. Na reconexão, as regras do Firestore continuam obrigatórias.
 - A cópia de uma sessão anterior pode estar desatualizada ou incompleta se resultar do cache do SDK. A sincronização confirma as mudanças com o servidor. Não há garantia de execução em segundo plano com o aplicativo fechado.
+
+### Atualização 1.8.1 — gestão diária também offline
+
+- O painel de gestão, acessado pelo ícone de gráfico no topo, abre inicialmente no perfil conectado (Mãe ou Pai); o filtro Casal continua disponível.
+- Totais, indicadores, gráficos de barras empilhadas e detalhamento diário combinam o último histórico confirmado com a fila deste dispositivo, sem consultar o Firebase novamente.
+- As decisões do dia são separadas em sincronizadas, pendentes locais e conflitos. Aprovações, rejeições, nomes em análise e reaberturas entram no dia da decisão. Conflitos são apresentados separadamente e não entram nos totais de atividade.
+- O identificador da operação impede que a mesma decisão seja contabilizada na fila e no histórico. Uma transação já confirmada mantém-se no total confirmado enquanto o snapshot da lista ainda não chega. Para o indicador de nomes únicos analisados, a parcela pendente inclui apenas nomes ainda não analisados naquele dia pelo perfil selecionado; decisões adicionais continuam contadas nos indicadores de aprovação/rejeição.
+- O progresso offline é local ao dispositivo; decisões de outros aparelhos tornam-se visíveis após a sincronização e atualização da lista.
+- Nenhuma mudança nas regras do Firestore ou migração de dados é necessária se as regras da versão 1.8.0 já estiverem publicadas. A fila offline e o cache existentes são preservados na atualização.

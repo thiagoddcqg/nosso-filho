@@ -27,3 +27,59 @@ describe('Gestão de atividades sem novas consultas',()=>{
     expect(fieldAdditions({meaning:'Antigo',origin:'',notes:''},{name:'Abel',meaning:'Novo',origin:'Hebraico',notes:''})).toEqual({meaning:false,origin:true,notes:false})
   })
 })
+
+describe('Gestão offline: transição pendente → confirmada sem contagem duplicada',()=>{
+  const at=Date.parse('2026-12-19T23:55:00-03:00')
+  const review=(id:string,nameId:string,action:'approve'|'reject'|'defer'|'reopen',role:'mother'|'father'='mother',state:'pending'|'committed'|'conflict'='pending'):import('../src/offline').Review=>({
+    id,nameId,name:nameId,uid:role,role,action,from:role==='mother'?'pending':'mother_approved',
+    to:action==='approve'?(role==='mother'?'mother_approved':'approved'):action==='reject'?(role==='mother'?'rejected_mother':'rejected_father'):action==='defer'?'in_analysis':'pending',
+    revision:'10:0',performedAt:at,state
+  })
+  const synced=(q:import('../src/offline').Review):Event=>({action:q.action,role:q.role,uid:q.uid,from:q.from,to:q.to,at:at+86400000,performedAt:q.performedAt,operationId:q.id})
+  const day=(names:NameRecord[],q:import('../src/offline').Review[],role:'all'|'mother'|'father'='all')=>summarizeActivity(names,'2026-12-19',7,role,q).at(-1)!
+  it('contabiliza as quatro operações offline, por dia e perfil, sem alterar os nomes',()=>{
+    const names=[record('abel',[]),record('davi',[]),record('enzo',[]),record('lucas',[])]
+    const q=[review('a','abel','approve'),review('b','davi','reject'),review('c','enzo','defer'),review('d','lucas','reopen')]
+    const result=day(names,q,'mother')
+    expect(result.counts).toMatchObject({analyzed:2,motherApproved:1,motherRejected:1,deferred:1,reopened:1})
+    expect(result.pending).toMatchObject({analyzed:2,motherApproved:1,motherRejected:1,deferred:1,reopened:1})
+    expect(result.confirmed.analyzed).toBe(0);expect(result.pendingReviews).toBe(4);expect(result.confirmedReviews).toBe(0)
+    expect(day(names,q,'father').pendingReviews).toBe(0)
+    expect(names.every(n=>n.history.length===0)).toBe(true)
+    expect(summarizeActivity(names,'2026-12-20',7,'all',q).at(-1)!.pendingReviews).toBe(0)
+  })
+  it('mantém o total e a data antes, durante e depois da confirmação',()=>{
+    const q=review('a','abel','approve')
+    const pending=day([record('abel',[])],[q])
+    const committed=day([record('abel',[])],[{...q,state:'committed'}])
+    const both=day([record('abel',[synced(q)])],[q])
+    const bothCommitted=day([record('abel',[synced(q)])],[{...q,state:'committed'}])
+    const final=day([record('abel',[synced(q)])],[])
+    for(const row of [pending,committed,both,bothCommitted,final])expect(row.counts).toMatchObject({analyzed:1,motherApproved:1})
+    expect(pending.pendingReviews).toBe(1)
+    for(const row of [committed,both,bothCommitted,final]){
+      expect(row.pendingReviews).toBe(0);expect(row.confirmedReviews).toBe(1);expect(row.confirmed.motherApproved).toBe(1)
+    }
+    expect(summarizeActivity([record('abel',[synced(q)])],'2026-12-20',7,'all').at(-1)!.counts.analyzed).toBe(0)
+  })
+  it('separa conflitos do total e não conta operação confirmada duas vezes mesmo com fila atrasada',()=>{
+    const a=review('a','abel','reject'),b=review('b','davi','approve','mother','conflict')
+    const r=day([record('abel',[synced(a)])],[a,b,{...a,state:'conflict'}])
+    expect(r.conflicts).toBe(1);expect(r.counts).toMatchObject({analyzed:1,motherApproved:0,motherRejected:1})
+    expect(r.confirmedReviews).toBe(1);expect(r.pendingReviews).toBe(0)
+  })
+  it('nomes únicos não duplicam quando mãe e pai avaliam o mesmo nome no mesmo dia',()=>{
+    const m=review('mother','abel','approve'),f=review('father','abel','approve','father')
+    const r=day([record('abel',[synced(m)])],[f])
+    expect(r.counts).toMatchObject({analyzed:1,motherApproved:1,fatherApproved:1})
+    expect(r.confirmed.analyzed).toBe(1);expect(r.pending.analyzed).toBe(0)
+    expect(r.pendingReviews).toBe(1)
+    expect(day([record('abel',[synced(m)])],[f],'father').pending.analyzed).toBe(1)
+  })
+  it('deduplica reenvios do mesmo identificador e preserva outras decisões legítimas',()=>{
+    const a=review('a','abel','approve'),b=review('b','abel','reject')
+    const r=day([record('abel',[synced(a),synced(a)])],[b,b])
+    expect(r.counts).toMatchObject({analyzed:1,motherApproved:1,motherRejected:1})
+    expect(r.confirmedReviews).toBe(1);expect(r.pendingReviews).toBe(1)
+  })
+})

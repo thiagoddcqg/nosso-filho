@@ -15,7 +15,7 @@ import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,ackno
 import {syncReview} from './reviewWrites'
 const scopeFor=(uid:string)=>String(db?.app.options.projectId)+':'+uid
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='1.8.0'
+const VERSION='1.8.1'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
@@ -183,8 +183,11 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   useEffect(()=>{
     if(demo||!memberVerified||!dataReady||paused||!navigator.onLine||!db)return
     const confirmed=queue.filter(r=>hasReview(names.find(n=>n.id===r.nameId),r)||r.state==='committed'&&!names.some(n=>n.id===r.nameId)).map(r=>r.id)
-    if(confirmed.length)void acknowledge(scope,confirmed).then(setQueue).catch(e=>setError(errText(e)))
-  },[queue,names,memberVerified,dataReady,paused,demo,scope])
+    if(confirmed.length){
+      // Não remova a decisão persistida antes de salvar a versão confirmada no aparelho.
+      void saveBase(scope,{role,names,savedAt:Date.now()}).then(()=>acknowledge(scope,confirmed)).then(setQueue).catch(e=>setError(errText(e)))
+    }
+  },[queue,names,memberVerified,dataReady,paused,demo,scope,role])
   useEffect(()=>{
     if(demo||!offlineEnabled||!memberVerified||!dataReady||paused||!db||!navigator.onLine||syncRunning.current||!queue.some(r=>r.state==='pending'&&(!r.lease||r.lease<Date.now())))return
     const database=db
@@ -309,7 +312,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       <p>Depois de descartar um conflito, reveja o nome e faça uma nova avaliação, se a etapa permitir.</p>
       <button className="secondary full" onClick={()=>setQueueOpen(false)}>Fechar</button>
     </Modal>}
-    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide>{queue.length>0&&<p>O painel contabiliza apenas avaliações confirmadas pelo servidor. As decisões locais serão contabilizadas na data original após a sincronização.</p>}<ActivityDashboard names={names} ready={dataReady}/></Modal>}
+    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady} queue={queue} ownRole={role}/></Modal>}
     {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
     {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,confirm.localReview?'Avaliação salva offline neste aparelho · aguardando sincronização.':'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
