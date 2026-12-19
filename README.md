@@ -92,6 +92,11 @@ As regras do Firestore validam papel, transição, campos e autor do evento. Atu
 
 ## 5. Desenvolvimento e atualização
 
+### Atualização 1.7.0 → 1.7.1
+
+- A sincronização do IBGE passa a consultar até 100 posições por lote, com prévia e confirmação. Duplicatas e nomes inválidos continuam sendo ignorados, podendo resultar em menos de 100 inclusões.
+- Publique o novo `firestore.rules` antes de sincronizar novamente. O cursor e todo o histórico anterior são preservados, inclusive lotes de 1.000 posições já concluídos. Não é necessária migração.
+
 ### Atualização 1.6.1 → 1.7.0
 - Publique o novo arquivo `firestore.rules` no Firebase Console antes de abrir a nova função. A coleção `ingestions` e seu documento `ibge2022` são criados automaticamente ao confirmar o primeiro lote.
 - Em **Sincronizar IBGE** (ou Importar nomes → Sincronizar IBGE), consulte o próximo lote de até 1.000 posições consecutivas do ranking nacional masculino do [Censo 2022](https://censo2022.ibge.gov.br/nomes/). Endpoint: `https://servicodados.ibge.gov.br/api/v3/nomes/2022/localidade/0/ranking/nome?page=1&sexo=M`.

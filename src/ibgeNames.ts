@@ -1,7 +1,7 @@
 import type { NameFields, Role } from './domain'
 
 export const ibgeNamesURL = 'https://servicodados.ibge.gov.br/api/v3/nomes/2022/localidade/0/ranking/nome'
-export const ibgeBatchSize = 1000
+export const ibgeBatchSize = 100
 export type IbgeProgress = {received:number;target:number;page:number}
 export type IbgeBatch = {rows:NameFields[];start:number;end:number;finished:boolean;total:number|null}
 export type IbgeBatchSummary = {start:number;end:number;received:number;created:number;duplicates:number;invalid:number;finished:boolean;at:number;uid:string;role:Role}
@@ -46,7 +46,7 @@ async function getPage(page:number,signal:AbortSignal|undefined,request:typeof f
     throw e
   }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort)}
 }
-/** Busca até 1.000 posições consecutivas e não grava nada. A página 1 informa o tamanho real das páginas. */
+/** Busca até 100 posições consecutivas e não grava nada. A página 1 informa o tamanho real das páginas. */
 export async function fetchIbgeBatch(offset:number,onProgress:(p:IbgeProgress)=>void=()=>{},signal?:AbortSignal,request:typeof fetch=fetch,delayMs=300):Promise<IbgeBatch>{
   if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw new Error('Posição de ingestão inválida.')
   const first=await getPage(1,signal,request)

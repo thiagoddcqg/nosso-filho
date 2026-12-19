@@ -77,10 +77,10 @@ service cloud.firestore {
         && b is map && b.keys().hasAll(['start','end','received','created','duplicates','invalid','finished','at','uid','role'])
         && b.keys().hasOnly(['start','end','received','created','duplicates','invalid','finished','at','uid','role'])
         && b.start == priorOffset && b.end == d.nextOffset && b.received is int
-        && b.received == b.end - b.start && b.received >= 0 && b.received <= 1000
+        && b.received == b.end - b.start && b.received >= 0 && b.received <= 100
         && b.created is int && b.created >= 0 && b.duplicates is int && b.duplicates >= 0
         && b.invalid is int && b.invalid >= 0 && b.created + b.duplicates + b.invalid == b.received
-        && b.finished == d.finished && (d.finished || b.received == 1000)
+        && b.finished == d.finished && (d.finished || b.received == 100)
         && b.uid == request.auth.uid && b.role == role() && b.at is timestamp
         && b.at >= request.time - duration.value(10,'m') && b.at <= request.time + duration.value(10,'m');
     }

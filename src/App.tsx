@@ -9,7 +9,7 @@ import { canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,de
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
-const VERSION='1.7.0'
+const VERSION='1.7.1'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
@@ -235,7 +235,7 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMo
       </div>
       {mode==='text'&&<><label>Lista de nomes<textarea className="import-text" aria-label="Lista de nomes" rows={7} spellCheck={false} maxLength={1000000} value={textList} placeholder={'Francisco\nMiguel\nJoão\nGabriel'} onChange={e=>{setTextList(e.target.value);setPlan(null);setError('')}}/></label><small>Um nome por linha, ou separe por vírgula ou ponto e vírgula. Nomes compostos ou com caracteres inválidos serão ignorados. Até 5.000 nomes por lista.</small><button className="secondary full" disabled={!textList.trim()||running||reading} onClick={analyzeText}><Check size={18}/> Analisar lista</button></>}
       {mode==='file'&&<><label>Selecione um arquivo Excel (.xlsx) ou CSV<input type="file" accept=".csv,.xlsx" disabled={running||reading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void fileSelected(file)}}/></label><small>Colunas: Nome (obrigatória), Significado, Origem e Observações. Apenas nomes simples serão importados.</small></>}
-      {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até 1.000 posições por lote, sempre continuando da última posição concluída.</p>
+      {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até {ibgeBatchSize.toLocaleString('pt-BR')} posições por lote, sempre continuando da última posição concluída.</p>
       {demo?<small>O controle de ingestão exige uma conta autorizada no Firebase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confirme a publicação das regras desta versão.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
       <IbgeIngestionPanel ingestion={ingestion}/>
       {!ingestion.finished&&<button className="secondary full" disabled={reading||running} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}

@@ -12,28 +12,40 @@ describe('sincronização do ranking masculino do IBGE',()=>{
       expect(request.mock.calls[i][0]).toBe(ibgeNamesURL+'?page='+(i+1)+'&sexo=M')
       expect(request.mock.calls[i][1]?.credentials).toBe('omit')
     }
-    expect(progress).toHaveBeenLastCalledWith({received:6,target:1000,page:2})
+    expect(progress).toHaveBeenLastCalledWith({received:6,target:100,page:2})
     const p=planImport(batch.rows,['joao','gabriel'])
     expect(p.rows.map(r=>r.name)).toEqual(['Abençoado','Abel'])
     expect(p.duplicates).toBe(3);expect(p.invalid).toBe(1)
     expect(p.rows.every(r=>!r.meaning&&!r.origin&&!r.notes)).toBe(true)
   })
-  it('processa lote de 1000 e retoma na posição exata mesmo quando divide uma página',async()=>{
-    const names=Array.from({length:2005},(_,i)=>'Nome'+(i+1))
+  it('processa lote de 100 e retoma na posição exata mesmo quando divide uma página',async()=>{
+    const names=Array.from({length:205},(_,i)=>'Nome'+(i+1))
     const request=vi.fn<typeof fetch>().mockImplementation(async input=>{
       const n=Number(new URL(String(input)).searchParams.get('page')),start=(n-1)*30
-      return page(names.slice(start,start+30),start+1,67,names.length)
+      return page(names.slice(start,start+30),start+1,7,names.length)
     })
     const first=await fetchIbgeBatch(0,undefined,undefined,request,0)
-    expect(first).toMatchObject({start:0,end:1000,finished:false})
-    expect(first.rows).toHaveLength(1000)
-    expect(first.rows.at(-1)?.name).toBe('Nome1000')
+    expect(first).toMatchObject({start:0,end:100,finished:false})
+    expect(first.rows).toHaveLength(100)
+    expect(first.rows.at(-1)?.name).toBe('Nome100')
     const second=await fetchIbgeBatch(first.end,undefined,undefined,request,0)
-    expect(second).toMatchObject({start:1000,end:2000,finished:false})
-    expect(second.rows[0]?.name).toBe('Nome1001')
+    expect(second).toMatchObject({start:100,end:200,finished:false})
+    expect(second.rows[0]?.name).toBe('Nome101')
     const third=await fetchIbgeBatch(second.end,undefined,undefined,request,0)
-    expect(third).toMatchObject({start:2000,end:2005,finished:true,total:2005})
-    expect(third.rows[0]?.name).toBe('Nome2001')
+    expect(third).toMatchObject({start:200,end:205,finished:true,total:205})
+    expect(third.rows[0]?.name).toBe('Nome201')
+  })
+  it('retoma um cursor salvo pela versão anterior sem reprocessar as 1000 posições',async()=>{
+    const names=Array.from({length:1105},(_,i)=>'Nome'+(i+1))
+    const request=vi.fn<typeof fetch>().mockImplementation(async input=>{
+      const n=Number(new URL(String(input)).searchParams.get('page')),start=(n-1)*30
+      return page(names.slice(start,start+30),start+1,37,names.length)
+    })
+    const next=await fetchIbgeBatch(1000,undefined,undefined,request,0)
+    expect(next).toMatchObject({start:1000,end:1100,finished:false})
+    expect(next.rows).toHaveLength(100)
+    expect(next.rows[0]?.name).toBe('Nome1001')
+    expect(next.rows.at(-1)?.name).toBe('Nome1100')
   })
   it('não aceita resposta vazia ou fora do formato esperado',async()=>{
     const request=vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({items:[]})).mockResolvedValueOnce(page([],1,1))

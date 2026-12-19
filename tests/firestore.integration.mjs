@@ -30,23 +30,35 @@ try {
   })
   // Controle de ingestão compartilhado, sequencial, append-only e exclusivo dos membros.
   const ciM=doc(mother,'ingestions','ibge2022'),ciF=doc(father,'ingestions','ibge2022'),ciO=doc(outsider,'ingestions','ibge2022')
-  const batch1={start:0,end:1000,received:1000,created:300,duplicates:699,invalid:1,finished:false,at:Timestamp.now(),uid:'mother-test',role:'mother'}
+  const batch1={start:0,end:100,received:100,created:30,duplicates:69,invalid:1,finished:false,at:Timestamp.now(),uid:'mother-test',role:'mother'}
   const makeControl=(history,uid,finished=false)=>({nextOffset:history.at(-1).end,history,finished,updatedBy:uid,updatedAt:serverTimestamp()})
   await assertSucceeds(getDoc(ciM))
   await assertFails(getDoc(ciO))
   await assertFails(setDoc(ciO,makeControl([batch1],'outsider-test')))
-  await assertFails(setDoc(ciM,makeControl([{...batch1,start:100,end:1100}],'mother-test')))
-  await assertFails(setDoc(ciM,makeControl([{...batch1,created:301}],'mother-test')))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,start:10,end:110}],'mother-test')))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,created:31}],'mother-test')))
+  const legacyBatch={...batch1,end:1000,received:1000,created:300,duplicates:699}
+  await assertFails(setDoc(ciM,makeControl([legacyBatch],'mother-test')))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,end:101,received:101,created:31,finished:true}],'mother-test',true)))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,end:99,received:99,created:29}],'mother-test')))
   await assertSucceeds(setDoc(ciM,makeControl([batch1],'mother-test')))
   await assertSucceeds(getDoc(ciF))
   await assertFails(deleteDoc(ciM))
-  const batch2={start:1000,end:2000,received:1000,created:800,duplicates:200,invalid:0,finished:false,at:Timestamp.now(),uid:'father-test',role:'father'}
+  const batch2={start:100,end:200,received:100,created:80,duplicates:20,invalid:0,finished:false,at:Timestamp.now(),uid:'father-test',role:'father'}
   await assertFails(setDoc(ciF,makeControl([batch2],'father-test')))
-  await assertFails(setDoc(ciF,makeControl([batch1,{...batch2,start:1100,end:2100}],'father-test')))
+  await assertFails(setDoc(ciF,makeControl([batch1,{...batch2,start:110,end:210}],'father-test')))
   await assertSucceeds(setDoc(ciF,makeControl([batch1,batch2],'father-test')))
-  const lastBatch={start:2000,end:2002,received:2,created:1,duplicates:1,invalid:0,finished:true,at:Timestamp.now(),uid:'mother-test',role:'mother'}
+  const lastBatch={start:200,end:202,received:2,created:1,duplicates:1,invalid:0,finished:true,at:Timestamp.now(),uid:'mother-test',role:'mother'}
   await assertSucceeds(setDoc(ciM,makeControl([batch1,batch2,lastBatch],'mother-test',true)))
-  await assertFails(setDoc(ciM,makeControl([batch1,batch2,lastBatch,{...lastBatch,start:2002,end:2004}],'mother-test',true)))
+  await assertFails(setDoc(ciM,makeControl([batch1,batch2,lastBatch,{...lastBatch,start:202,end:204}],'mother-test',true)))
+  // Um controle antigo com lote de 1.000 posições continua válido, sem reescrever seu histórico.
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'ingestions','ibge2022'),makeControl([legacyBatch],'mother-test'))
+  })
+  const nextLegacyBatch={...batch2,start:1000,end:1100}
+  await assertSucceeds(setDoc(ciF,makeControl([legacyBatch,nextLegacyBatch],'father-test')))
+  const legacyControl=(await getDoc(ciF)).data()
+  if(legacyControl.nextOffset!==1100 || legacyControl.history[0].received!==1000 || legacyControl.history.length!==2) throw new Error('Histórico anterior não preservado.')
   const m=doc(mother,'names','n1'), f=doc(father,'names','n1'), o=doc(outsider,'names','n1')
   await assertFails(setDoc(doc(outsider,'members','outsider-test'),{role:'mother'}))
   await assertFails(setDoc(o,data('outsider-test','mother')))
