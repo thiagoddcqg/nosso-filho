@@ -7,7 +7,7 @@ export interface Event {
   action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number
 }
 export interface NameRecord extends NameFields {
-  id: string; status: Status; createdBy: string; createdAt: number; updatedAt: number; history: Event[]
+  id: string; nameKey?: string; status: Status; createdBy: string; createdAt: number; updatedAt: number; history: Event[]
 }
 export type Sort = 'az' | 'za' | 'recent' | 'oldest'
 export const statuses: Record<Status,string> = {
@@ -26,6 +26,12 @@ export const eventLabels: Record<Action,string> = {
   created:'Cadastrou', edited:'Editou', approve:'Aprovou', reject:'Rejeitou', reopen:'Reabriu a avaliação'
 }
 export const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ')
+// Deve permanecer equivalente a canonicalName() em firestore.rules.
+export const cleanName = (s: string) => s.normalize('NFC').replace(/’/g,"'").trim().replace(/\s+/g,' ')
+export const nameKey = (s: string) => cleanName(s).toLowerCase()
+  .replace(/[àáâãäå]/g,'a').replace(/[èéêë]/g,'e').replace(/[ìíîï]/g,'i')
+  .replace(/[òóôõö]/g,'o').replace(/[ùúûü]/g,'u').replace(/[ýÿ]/g,'y')
+  .replace(/ñ/g,'n').replace(/ç/g,'c')
 export function canReview(role: Role, status: Status) {
   return (role === 'mother' && status === 'pending') || (role === 'father' && status === 'mother_approved')
 }
@@ -43,8 +49,9 @@ export function inCategory(status: Status, category: Category) {
 }
 export function canDelete(status: Status) { return status === 'pending' || status.startsWith('rejected_') }
 export function validate(fields: NameFields): NameFields {
-  const result = { name: fields.name.trim().replace(/\s+/g,' '), meaning: fields.meaning.trim(), origin: fields.origin.trim(), notes: fields.notes.trim() }
+  const result = { name: cleanName(fields.name), meaning: fields.meaning.trim(), origin: fields.origin.trim(), notes: fields.notes.trim() }
   if (!result.name || result.name.length > 100) throw new Error('Informe um nome de até 100 caracteres.')
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ]+(?:[ '-][A-Za-zÀ-ÖØ-öø-ÿ]+)*$/.test(result.name)) throw new Error('Use letras latinas, espaços, hífens ou apóstrofos no nome.')
   if (result.meaning.length > 250 || result.origin.length > 100 || result.notes.length > 1000) throw new Error('Um dos campos excede o limite de caracteres.')
   return result
 }

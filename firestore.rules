@@ -10,10 +10,22 @@ service cloud.firestore {
       return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'
         && exists(memberPath()) && role() in ['mother', 'father'];
     }
+    // O nome precisa estar na forma canônica de entrada (sem espaços extras).
+    function canonicalName(name) {
+      return name.replace('[ÀÁÂÃÄÅàáâãäå]', 'a').replace('[ÈÉÊËèéêë]', 'e')
+        .replace('[ÌÍÎÏìíîï]', 'i').replace('[ÒÓÔÕÖòóôõö]', 'o').replace('[ÙÚÛÜùúûü]', 'u')
+        .replace('[Ýýÿ]', 'y').replace('[Ññ]', 'n').replace('[Çç]', 'c')
+        .replace('Æ', 'æ').replace('Ð', 'ð').replace('Ø', 'ø').replace('Þ', 'þ').lower();
+    }
+    function keyPath(key) { return /databases/$(database)/documents/nameKeys/$(key); }
+    function namePath(id) { return /databases/$(database)/documents/names/$(id); }
+    function heldBy(key, id) { return getAfter(keyPath(key)).data.nameId == id; }
     function validFields(d) {
-      return d.keys().hasAll(['name','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
-        && d.keys().hasOnly(['name','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
+      return d.keys().hasAll(['name','nameKey','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
+        && d.keys().hasOnly(['name','nameKey','meaning','origin','notes','status','createdBy','createdAt','updatedAt','history'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.name.matches("^[A-Za-zÀ-ÖØ-öø-ÿ]+([ '-][A-Za-zÀ-ÖØ-öø-ÿ]+)*$")
+        && d.nameKey is string && d.nameKey == canonicalName(d.name)
         && d.meaning is string && d.meaning.size() <= 250
         && d.origin is string && d.origin.size() <= 100
         && d.notes is string && d.notes.size() <= 1000
@@ -58,9 +70,27 @@ service cloud.firestore {
     }
     match /names/{id} {
       allow read: if member();
-      allow create: if member() && validCreate(request.resource.data);
-      allow update: if member() && validUpdate(resource.data, request.resource.data);
-      allow delete: if member() && resource.data.status in ['pending','rejected_mother','rejected_father'];
+      allow create: if member() && validCreate(request.resource.data)
+        && !exists(keyPath(request.resource.data.nameKey))
+        && heldBy(request.resource.data.nameKey, id);
+      allow update: if member() && validUpdate(resource.data, request.resource.data)
+        && heldBy(request.resource.data.nameKey, id)
+        && (request.resource.data.nameKey == resource.data.nameKey
+          || (!exists(keyPath(request.resource.data.nameKey))
+            && !existsAfter(keyPath(resource.data.nameKey))));
+      allow delete: if member() && resource.data.status in ['pending','rejected_mother','rejected_father']
+        && !existsAfter(keyPath(resource.data.nameKey));
+    }
+    match /nameKeys/{key} {
+      allow get: if member();
+      allow list, update: if false;
+      allow create: if member()
+        && request.resource.data.keys().hasOnly(['nameId'])
+        && request.resource.data.nameId is string
+        && getAfter(namePath(request.resource.data.nameId)).data.nameKey == key;
+      allow delete: if member()
+        && (!existsAfter(namePath(resource.data.nameId))
+          || getAfter(namePath(resource.data.nameId)).data.nameKey != key);
     }
     match /{document=**} { allow read, write: if false; }
   }

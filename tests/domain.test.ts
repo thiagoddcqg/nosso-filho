@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canReview,canDelete,inCategory,normalize,validate,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canReview,canDelete,inCategory,normalize,nameKey,validate,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
@@ -31,5 +31,16 @@ describe('fluxo de escolha',()=>{
   it('valida campos',()=>{
     expect(validate({name:' João  Pedro ',meaning:'',origin:'',notes:''}).name).toBe('João Pedro')
     expect(()=>validate({name:' ',meaning:'',origin:'',notes:''})).toThrow()
+  })
+})
+
+describe('unicidade de nomes',()=>{
+  it('normaliza acentos, caixa, espaços e composição Unicode',()=>{
+    expect(['João Pedro',' JOAO  PEDRO ','Joa\u0303o Pedro'].map(nameKey)).toEqual(['joao pedro','joao pedro','joao pedro'])
+    expect(nameKey('Gonçalo')).toBe('goncalo')
+    expect(nameKey('Mateus')).not.toBe(nameKey('Matheus'))
+  })
+  it('rejeita caracteres que não podem compor nomes',()=>{
+    for(const name of ['Ana/João','João 1','-Pedro','A  -B'])expect(()=>validate({name,meaning:'',origin:'',notes:''})).toThrow()
   })
 })
