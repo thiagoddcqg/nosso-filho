@@ -30,7 +30,7 @@ service cloud.firestore {
         && d.meaning is string && d.meaning.size() <= 250
         && d.origin is string && d.origin.size() <= 100
         && d.notes is string && d.notes.size() <= 1000
-        && d.status in ['pending','mother_approved','approved','rejected_mother','rejected_father']
+        && d.status in ['pending','in_analysis','mother_approved','approved','rejected_mother','rejected_father']
         && d.createdBy is string && d.createdAt is timestamp && d.updatedAt == request.time
         && d.history is list && d.history.size() >= 1;
     }
@@ -44,8 +44,10 @@ service cloud.firestore {
     }
     function validTransition(action, before, after) {
       return (action == 'edited' && before == 'pending' && after == 'pending')
-        || (action == 'reopen' && before != 'pending' && after == 'pending')
-        || (role() == 'mother' && before == 'pending'
+        || (action == 'reopen' && before != 'pending' && after == 'pending'
+          && (before != 'in_analysis' || role() == 'mother'))
+        || (role() == 'mother' && action == 'defer' && before == 'pending' && after == 'in_analysis')
+        || (role() == 'mother' && before in ['pending','in_analysis']
           && ((action == 'approve' && after == 'mother_approved') || (action == 'reject' && after == 'rejected_mother')))
         || (role() == 'father' && before == 'mother_approved'
           && ((action == 'approve' && after == 'approved') || (action == 'reject' && after == 'rejected_father')));

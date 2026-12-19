@@ -1,6 +1,6 @@
-import { collection, doc, onSnapshot, runTransaction, serverTimestamp, Timestamp, type DocumentData } from 'firebase/firestore'
+import { collection, doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp, Timestamp, type DocumentData, type DocumentReference } from 'firebase/firestore'
 import { db } from './firebase'
-import { canDelete, nextStatus, validate, nameKey, type Action, type Event, type NameFields, type NameRecord, type Role } from './domain'
+import { canDelete, nextStatus, validate, nameKey, type Action, type Event, type NameFields, type NameRecord, type NameUpdate, type Role } from './domain'
 const database = () => {
   if (!db) throw new Error('Banco de dados não configurado.')
   return db
@@ -11,8 +11,17 @@ function decode(id: string, data: DocumentData): NameRecord {
     status:data.status, createdBy:data.createdBy, createdAt:time(data.createdAt), updatedAt:time(data.updatedAt),
     history: (data.history || []).map((e: Omit<Event,'at'> & {at: Timestamp}) => ({...e,at:time(e.at)})) }
 }
-export function watchNames(onData: (names:NameRecord[])=>void, onError: (error:Error)=>void) {
-  return onSnapshot(collection(database(),'names'), snapshot => onData(snapshot.docs.map(d=>decode(d.id,d.data()))), onError)
+export function watchNames(onData: (changes:NameUpdate[])=>void, onError: (error:Error)=>void) {
+  return onSnapshot(collection(database(),'names'), snapshot => onData(snapshot.docChanges().map(change=>({
+    id:change.doc.id,record:change.type==='removed'?null:decode(change.doc.id,change.doc.data())
+  }))), onError)
+}
+// A gravação já foi concluída; se a leitura pontual falhar, o listener fará a reconciliação.
+async function readCommitted(ref: DocumentReference): Promise<NameUpdate|undefined> {
+  try {
+    const snap=await getDocFromServer(ref)
+    return {id:ref.id,record:snap.exists()?decode(snap.id,snap.data()):null}
+  } catch { return undefined }
 }
 export class DuplicateNameError extends Error {
   constructor() { super('Esse nome já está cadastrado.'); this.name = 'DuplicateNameError' }
@@ -27,6 +36,7 @@ export async function createName(fields: NameFields, uid: string, role: Role) {
       history:[{ action:'created', role, uid, from:'new', to:'pending', at:Timestamp.now() }] })
     tx.set(lock,{nameId:ref.id})
   })
+  return readCommitted(ref)
 }
 export async function mutateName(id: string, expectedStatus: NameRecord['status'], expectedUpdatedAt: number, action: Exclude<Action,'created'>, uid: string, role: Role, fields?: NameFields) {
   const d = database(), ref = doc(d,'names',id)
@@ -48,6 +58,7 @@ export async function mutateName(id: string, expectedStatus: NameRecord['status'
     tx.update(ref, { ...(changed ? {...changed,nameKey:key} : {}), status, updatedAt:serverTimestamp(),
       history:[...data.history,{ action, role, uid, from:data.status, to:status, at:Timestamp.now() }] })
   })
+  return readCommitted(ref)
 }
 export async function deleteName(id: string, expectedStatus: NameRecord['status'], expectedUpdatedAt: number) {
   const d = database(), ref = doc(d,'names',id)

@@ -1,7 +1,7 @@
 export type Role = 'mother' | 'father'
-export type Status = 'pending' | 'mother_approved' | 'approved' | 'rejected_mother' | 'rejected_father'
-export type Action = 'created' | 'edited' | 'approve' | 'reject' | 'reopen'
-export type Category = 'all' | 'pending' | 'mother_approved' | 'approved' | 'rejected'
+export type Status = 'pending' | 'in_analysis' | 'mother_approved' | 'approved' | 'rejected_mother' | 'rejected_father'
+export type Action = 'created' | 'defer' | 'edited' | 'approve' | 'reject' | 'reopen'
+export type Category = 'all' | 'pending' | 'in_analysis' | 'mother_approved' | 'approved' | 'rejected'
 export interface NameFields { name: string; meaning: string; origin: string; notes: string }
 export interface Event {
   action: Action; role: Role; uid: string; from: Status | 'new'; to: Status; at: number
@@ -11,19 +11,20 @@ export interface NameRecord extends NameFields {
 }
 export type Sort = 'az' | 'za' | 'recent' | 'oldest'
 export const statuses: Record<Status,string> = {
-  pending: 'Não analisado', mother_approved: 'Aprovado pela mãe', approved: 'Aprovado pelo casal',
+  pending: 'Não analisado', in_analysis: 'Em análise', mother_approved: 'Aprovado pela mãe', approved: 'Aprovado pelo casal',
   rejected_mother: 'Rejeitado pela mãe', rejected_father: 'Rejeitado pelo pai'
 }
 export const categories: {id: Category; label: string; detail: string}[] = [
   {id:'all',label:'Todos',detail:'Todos os nomes cadastrados'},
   {id:'pending',label:'Não analisados',detail:'Aguardando a mãe'},
+  {id:'in_analysis',label:'Em análise',detail:'A mãe está considerando'},
   {id:'rejected',label:'Rejeitados',detail:'Não passaram em um dos filtros'},
   {id:'mother_approved',label:'Aprovados pela mãe',detail:'Aguardando o pai'},
   {id:'approved',label:'Aprovados pelo casal',detail:'Escolhidos pelos dois'}
 ]
 export const roleLabel = (role: Role) => role === 'mother' ? 'Mãe' : 'Pai'
 export const eventLabels: Record<Action,string> = {
-  created:'Cadastrou', edited:'Editou', approve:'Aprovou', reject:'Rejeitou', reopen:'Reabriu a avaliação'
+  created:'Cadastrou', defer:'Colocou em análise', edited:'Editou', approve:'Aprovou', reject:'Rejeitou', reopen:'Reabriu a avaliação'
 }
 export const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ')
 // Deve permanecer equivalente a canonicalName() em firestore.rules.
@@ -33,11 +34,21 @@ export const nameKey = (s: string) => cleanName(s).toLowerCase()
   .replace(/[òóôõö]/g,'o').replace(/[ùúûü]/g,'u').replace(/[ýÿ]/g,'y')
   .replace(/ñ/g,'n').replace(/ç/g,'c')
 export function canReview(role: Role, status: Status) {
-  return (role === 'mother' && status === 'pending') || (role === 'father' && status === 'mother_approved')
+  return (role === 'mother' && (status === 'pending' || status === 'in_analysis')) || (role === 'father' && status === 'mother_approved')
+}
+export function canDefer(role: Role, status: Status) {
+  return role === 'mother' && status === 'pending'
+}
+export function canReopen(role: Role, status: Status) {
+  return status !== 'pending' && (status !== 'in_analysis' || role === 'mother')
+}
+export function motherDecided(status: Status) {
+  return status !== 'pending' && status !== 'in_analysis'
 }
 export function nextStatus(role: Role, from: Status, action: Action): Status {
   if (action === 'edited' && from === 'pending') return from
-  if (action === 'reopen' && from !== 'pending') return 'pending'
+  if (action === 'reopen' && canReopen(role,from)) return 'pending'
+  if (action === 'defer' && canDefer(role,from)) return 'in_analysis'
   if (canReview(role,from)) {
     if (action === 'approve') return role === 'mother' ? 'mother_approved' : 'approved'
     if (action === 'reject') return role === 'mother' ? 'rejected_mother' : 'rejected_father'
@@ -60,4 +71,33 @@ export function filterNames(records: NameRecord[], query: string, category: Cate
   const search = normalize(query)
   return records.filter(n => inCategory(n.status,category) && (!search || normalize([n.name,n.meaning,n.origin,n.notes].join(' ')).includes(search)))
     .sort((a,b) => sort === 'recent' ? b.createdAt-a.createdAt || a.name.localeCompare(b.name,'pt-BR') : sort === 'oldest' ? a.createdAt-b.createdAt || a.name.localeCompare(b.name,'pt-BR') : sort === 'za' ? b.name.localeCompare(a.name,'pt-BR') : a.name.localeCompare(b.name,'pt-BR'))
+}
+
+// A paginação é calculada depois do filtro e da ordenação, nunca sobre toda a coleção.
+export const defaultCategory = (role: Role): Category => role === 'mother' ? 'pending' : 'mother_approved'
+export const defaultPageSize = 20
+export const maxPageSize = 500
+export function validPageSize(value: unknown): number | null {
+  if(typeof value !== 'number' && typeof value !== 'string') return null
+  const n = Number(value)
+  return Number.isInteger(n) && n >= 1 && n <= maxPageSize ? n : null
+}
+export function paginate<T>(items: T[], requested: number, size: number) {
+  const pageSize=validPageSize(size)??defaultPageSize
+  const pages=Math.max(1,Math.ceil(items.length/pageSize))
+  const page=Math.max(1,Math.min(pages,Number.isFinite(requested)?Math.trunc(requested):1))
+  const start=(page-1)*pageSize
+  return {page,pages,start:items.length?start+1:0,end:Math.min(start+pageSize,items.length),items:items.slice(start,start+pageSize)}
+}
+export type NameUpdate = {id: string; record: NameRecord | null}
+// Atualizações incrementais evitam reler toda a coleção e não sobrescrevem uma versão mais recente.
+export function applyNameUpdates(records: NameRecord[], changes: NameUpdate[]): NameRecord[] {
+  if(!changes.length)return records
+  const byId=new Map(records.map(n=>[n.id,n]))
+  for(const {id,record} of changes){
+    if(!record){byId.delete(id);continue}
+    const current=byId.get(id)
+    if(!current||record.updatedAt>=current.updatedAt)byId.set(id,record)
+  }
+  return [...byId.values()]
 }

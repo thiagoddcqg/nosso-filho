@@ -73,11 +73,11 @@ Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um admini
 ## 4. Fluxo da aplicação
 
 - Os dois podem cadastrar nomes, que começam em **Não analisados**.
-- Somente a mãe aprova ou rejeita na primeira etapa.
+- Somente a mãe aprova ou rejeita na primeira etapa. Ela também pode colocar um nome não analisado em **Em análise** para decidir depois. Nessa categoria, somente a mãe pode aprovar, rejeitar ou voltar para Não analisados. O pai pode consultar, mas não alterar esses nomes. A contagem de avaliações concluídas da mãe exclui os nomes em análise.
 - Somente o pai aprova ou rejeita um nome aprovado pela mãe.
 - O nome só chega a **Aprovados pelo casal** após as duas aprovações.
 - Nomes rejeitados são agrupados, mas a interface identifica quem rejeitou.
-- Os dois podem reabrir avaliações. O nome volta à primeira etapa da mãe e conserva o histórico.
+- Os dois podem reabrir avaliações concluídas; apenas a mãe pode reabrir um nome em análise. O nome volta à primeira etapa da mãe e conserva o histórico.
 - Somente nomes pendentes podem ser editados. Se um nome avaliado precisar ser corrigido, reabra antes.
 - Os dois podem excluir definitivamente nomes pendentes ou rejeitados, mediante confirmação. A exclusão remove também o histórico.
 - Busca ignora maiúsculas e acentos; ordenação por nome ou data; filtros por etapa. A unicidade é validada pelo banco, incluindo inclusões simultâneas e edição de nomes pendentes. João e joao são equivalentes; Mateus e Matheus são nomes distintos.
@@ -91,6 +91,21 @@ Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um admini
 As regras do Firestore validam papel, transição, campos e autor do evento. Atualizações e exclusões são transacionais, com checagem de alteração concorrente. Os timestamps de criação e última atualização são do servidor; as datas individuais do histórico vêm do dispositivo, validadas com tolerância de 10 minutos em relação ao servidor (mantenha o relógio automático ativado).
 
 ## 5. Desenvolvimento e atualização
+
+### Atualização 1.5.0 → 1.6.0
+
+- A mãe entra diretamente em **Não analisados** e o pai em **Aprovados pela mãe**, podendo mudar o filtro a qualquer momento. **Todos** continua exibindo todos os estados.
+- As alterações sincronizam automaticamente, sem atualizar a página inteira. O filtro e a página são preservados quando possível, os totais mudam e a página é preenchida pelos nomes seguintes. Se a última página ficar vazia, volta para a última existente.
+- A paginação é aplicada após busca, filtro e ordenação. Escolha 10, 20, 25, 50, 100, 200, 500 ou uma quantidade personalizada de 1 a 500. A preferência fica no dispositivo. A exportação continua incluindo todos os registros.
+- Nenhuma regra ou migração nova é necessária se as regras da versão 1.5.0 já tiverem sido publicadas. Mantém o listener do Firestore e faz somente uma leitura pontual do registro após uma criação ou atualização; em caso de falha da leitura pontual, o listener continua responsável pela reconciliação.
+- Substitua os arquivos, faça commit e push e atualize os dispositivos do casal.
+
+### Atualização 1.4.0 → 1.5.0
+
+1. No Firebase Console, Firestore → Regras, publique o arquivo `firestore.rules` desta versão.
+2. Substitua os arquivos do repositório e faça commit e push na branch main. Aguarde o deploy e atualize os dispositivos do casal.
+3. No perfil Mãe, use **Em análise** ao lado de Aprovar/Rejeitar nos nomes não analisados. No perfil Pai, essa categoria é somente para consulta.
+4. Não há migração: nomes e históricos existentes permanecem intactos. O Firebase recebe o novo status apenas quando a mãe usar a nova ação.
 
 ### Atualização 1.1.0, 1.2.0 ou 1.3.0 → 1.4.0
 
@@ -152,7 +167,7 @@ O GitHub Actions instala dependências, executa os testes do domínio, compila e
 
 Com o JDK 21 ou superior instalado, execute `npm run test:rules`. O comando baixa a CLI do Firebase e executa o emulador **apenas local** com o projeto fictício `demo-nosso-filho`; não usa dados reais. Testa acesso de terceiros, restrição de papéis, sequência de aprovação, alteração indevida, reabertura e o índice de unicidade (concorrência, alteração, exclusão e tentativa de contornar o índice).
 
-Na v1.4.0, os testes incluem a rejeição de nomes compostos, a separação da carga histórica em 425 nomes simples e 75 compostos e as regras do Firestore no emulador. A migração administrativa foi validada no emulador com registros fictícios, incluindo seleção, consistência de índices, pré-condições, preservação dos nomes simples e reexecução sem exclusões. Para repetir esse teste, execute `python3 tests/migration.integration.py` com o emulador local ativo e FIRESTORE_EMULATOR_HOST definido. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
+Na v1.5.0, os 19 testes unitários, a compilação e os testes de integração no emulador passaram. A nova etapa Em análise foi testada contra tentativas de alteração pelo pai, alterações indevidas de campos e saltos na sequência de aprovação. Os testes anteriores incluem a rejeição de nomes compostos, a separação da carga histórica em 425 nomes simples e 75 compostos e as regras do Firestore no emulador. A migração administrativa foi validada no emulador com registros fictícios, incluindo seleção, consistência de índices, pré-condições, preservação dos nomes simples e reexecução sem exclusões. Para repetir esse teste, execute `python3 tests/migration.integration.py` com o emulador local ativo e FIRESTORE_EMULATOR_HOST definido. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
 
 ## 6. Celular e atualizações
 

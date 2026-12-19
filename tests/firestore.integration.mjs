@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import {seedNames} from './fixtures/initialNames.ts'
-import {nameKey,isSimpleName} from '../src/domain.ts'
+import {nameKey,isSimpleName,applyNameUpdates,filterNames,paginate} from '../src/domain.ts'
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing'
-import {doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, runTransaction, getDocs, collection} from 'firebase/firestore'
+import {doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, runTransaction, getDocs, collection,onSnapshot,getDocFromServer} from 'firebase/firestore'
 const projectId='demo-nosso-filho'
 const env=await initializeTestEnvironment({projectId,firestore:{rules:fs.readFileSync('firestore.rules','utf8')}})
 const dbFor=uid=>env.authenticatedContext(uid,{firebase:{sign_in_provider:'google.com'}}).firestore()
@@ -81,6 +81,75 @@ try {
   await assertFails(deleteDoc(f))
   await assertSucceeds(remove(father,'n1','francisco'))
   await assertSucceeds(create(father,'n3','father-test','father','Francisco','francisco'))
+  // A mãe decide sozinha quando o nome fica em análise ou sai dessa etapa.
+  await assertSucceeds(create(mother,'analysis','mother-test','mother','Rafael','rafael'))
+  const am=doc(mother,'names','analysis'),af=doc(father,'names','analysis')
+  const transition=async(dbref,uid,role,action,to,extra={})=>{
+    const before=(await getDoc(dbref)).data()
+    return updateDoc(dbref,{status:to,updatedAt:serverTimestamp(),history:[...before.history,event(uid,role,action,before.status,to)],...extra})
+  }
+  await assertFails(transition(af,'father-test','father','defer','in_analysis'))
+  await assertFails(transition(af,'father-test','mother','defer','in_analysis'))
+  await assertFails(transition(am,'mother-test','mother','defer','in_analysis',{notes:'alteração indevida'}))
+  await assertSucceeds(transition(am,'mother-test','mother','defer','in_analysis'))
+  await assertSucceeds(getDoc(af))
+  await assertFails(transition(af,'father-test','father','approve','approved'))
+  await assertFails(transition(af,'father-test','father','reject','rejected_father'))
+  await assertFails(transition(af,'father-test','father','reopen','pending'))
+  await assertFails(remove(father,'analysis','rafael'))
+  await assertFails(remove(mother,'analysis','rafael'))
+  await assertFails(transition(am,'mother-test','mother','defer','in_analysis'))
+  await assertFails(transition(am,'mother-test','mother','approve','approved'))
+  await assertSucceeds(transition(am,'mother-test','mother','reopen','pending'))
+  await assertSucceeds(transition(am,'mother-test','mother','defer','in_analysis'))
+  await assertSucceeds(transition(am,'mother-test','mother','reject','rejected_mother'))
+  await assertSucceeds(transition(am,'mother-test','mother','reopen','pending'))
+  await assertSucceeds(transition(am,'mother-test','mother','defer','in_analysis'))
+  await assertSucceeds(transition(am,'mother-test','mother','approve','mother_approved'))
+  await assertFails(transition(am,'mother-test','mother','defer','in_analysis'))
+  await assertSucceeds(transition(af,'father-test','father','approve','approved'))
+  const approvedAnalysis=(await getDoc(am)).data()
+  if(approvedAnalysis.status!=='approved'||approvedAnalysis.history.length!==9||approvedAnalysis.history.filter(e=>e.action==='defer').length!==3)throw new Error('Histórico da análise incorreto.')
+  // Nem a mãe nem o pai podem cadastrar um documento diretamente em análise.
+  for(const [db,uid,role] of [[mother,'mother-test','mother'],[father,'father-test','father']]){
+    const batch=writeBatch(db)
+    const id='bad-'+role,key='leonardo'
+    batch.set(doc(db,'names',id),{...data(uid,role,'Leonardo',key),status:'in_analysis',history:[event(uid,role,'created','new','in_analysis')]})
+    batch.set(doc(db,'nameKeys',key),{nameId:id})
+    await assertFails(batch.commit())
+  }
+  // Dois dispositivos: a alteração confirmada alimenta os filtros e a paginação.
+  await assertSucceeds(create(mother,'synca','mother-test','mother','Abel','abel'))
+  await assertSucceeds(create(mother,'syncb','mother-test','mother','Adriano','adriano'))
+  let syncRecords=[],lastSnapshotError
+  const unsubscribe=onSnapshot(collection(father,'names'), snapshot=>{
+    syncRecords=applyNameUpdates(syncRecords,snapshot.docChanges().map(c=>({
+      id:c.doc.id,record:c.type==='removed'?null:{id:c.doc.id,...c.doc.data(),createdAt:c.doc.data().createdAt.toMillis(),updatedAt:c.doc.data().updatedAt.toMillis()}
+    })))
+  },error=>{lastSnapshotError=error})
+  async function until(predicate){
+    for(let attempt=0;attempt<100;attempt++){
+      if(lastSnapshotError)throw lastSnapshotError
+      if(predicate())return
+      await new Promise(resolve=>setTimeout(resolve,30))
+    }
+    throw new Error('O listener não atualizou os dados a tempo.')
+  }
+  try{
+    await until(()=>syncRecords.some(n=>n.id==='synca')&&syncRecords.some(n=>n.id==='syncb'))
+    const docA=doc(mother,'names','synca'),docB=doc(mother,'names','syncb')
+    await assertSucceeds(transition(docA,'mother-test','mother','approve','mother_approved'))
+    await assertSucceeds(transition(docB,'mother-test','mother','defer','in_analysis'))
+    const saved=await getDocFromServer(docA)
+    if(saved.data().status!=='mother_approved')throw new Error('A leitura pontual não confirmou a gravação.')
+    await until(()=>syncRecords.some(n=>n.id==='synca'&&n.status==='mother_approved')&&syncRecords.some(n=>n.id==='syncb'&&n.status==='in_analysis'))
+    if(filterNames(syncRecords,'','pending','az').some(n=>['synca','syncb'].includes(n.id)))throw new Error('Um nome avaliado permaneceu na lista de pendentes.')
+    if(!paginate(filterNames(syncRecords,'Abel','mother_approved','az'),1,20).items.some(n=>n.id==='synca'))throw new Error('O nome aprovado não apareceu na lista do pai.')
+    await assertSucceeds(transition(docB,'mother-test','mother','reject','rejected_mother'))
+    await assertSucceeds(remove(mother,'syncb','adriano'))
+    await until(()=>!syncRecords.some(n=>n.id==='syncb'))
+    console.log('Sincronização entre dois perfis validada no emulador.')
+  }finally{unsubscribe()}
   // Carga real no emulador: apenas os 425 nomes simples da fixture histórica.
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async context=>{

@@ -1,16 +1,16 @@
 import { useState,useEffect,useRef,type ReactNode,type FormEvent } from 'react'
-import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload } from 'lucide-react'
+import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload } from 'lucide-react'
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
 import { doc,onSnapshot } from 'firebase/firestore'
 import { auth,db,provider } from './firebase'
 import { createName,mutateName,deleteName,watchNames,DuplicateNameError } from './data'
-import { canDelete,canReview,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
+import { canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type NameUpdate,type Role,type Sort } from './domain'
 
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 
-const VERSION='1.4.0'
+const VERSION='1.6.0'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
-const icons={all:List,pending:Clock,rejected:X,mother_approved:Heart,approved:CheckCheck}
+const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
 const errText=(e:unknown)=>{
   const code=typeof e==='object'&&e&&'code' in e?String(e.code):''
@@ -49,17 +49,33 @@ export default function App(){
 }
 function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void}){
   const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState(false)
-  const [category,setCategory]=useState<Category>('all'),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
+  const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
+  const [page,setPage]=useState(1)
+  const [pageSize,setPageSize]=useState(()=>validPageSize(localStorage.getItem('nf-page-size'))??defaultPageSize)
   const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([])
   const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
-  useEffect(()=>{if(demo)return;return watchNames(n=>{setNames(n);setLoading(false);setDataReady(true)},e=>{setError(errText(e));setDataReady(false);setLoading(false)})},[demo])
+  useEffect(()=>{if(demo)return;return watchNames(changes=>{setNames(old=>applyNameUpdates(old,changes));setLoading(false);setDataReady(true)},e=>{setError(errText(e));setDataReady(false);setLoading(false)})},[demo])
   useEffect(()=>{if(!success)return;const t=setTimeout(()=>setSuccess(''),3500);return()=>clearTimeout(t)},[success])
   const legacy=names.some(n=>!n.nameKey)
   const blocked=!dataReady||legacy||busy
   const visible=filterNames(names,query,category,sort)
-  const reviewed=names.filter(n=>n.status!=='pending').length
+  const paged=paginate(visible,page,pageSize)
+  useEffect(()=>{setCategory(defaultCategory(role));setPage(1)},[role])
+  useEffect(()=>{setPage(p=>p===paged.page?p:paged.page)},[paged.page])
+  function chooseCategory(c:Category){setCategory(c);setPage(1)}
+  function changeQuery(q:string){setQuery(q);setPage(1)}
+  function changeSort(s:Sort){setSort(s);setPage(1)}
+  function changePageSize(n:number){
+    setPageSize(n);setPage(1)
+    localStorage.setItem('nf-page-size',String(n))
+  }
+  function reconcile(update:NameUpdate|undefined){
+    if(update)setNames(old=>applyNameUpdates(old,[update]))
+  }
+
+  const reviewed=names.filter(n=>motherDecided(n.status)).length
   const count=(c:Category)=>names.filter(n=>inCategory(n.status,c)).length
   const myTurn=names.filter(n=>canReview(role,n.status)).length
   async function execute(fn:()=>Promise<void>,message:string){
@@ -75,19 +91,19 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
       const data=validate(fields)
       if(names.some(n=>n.id!==(editing==='new'?null:editing?.id)&&nameKey(n.name)===nameKey(data.name)))throw new Error('Esse nome já está cadastrado.')
       if(editing==='new'){
-        if(demo){const now=Date.now();setNames(old=>[...old,{...data,nameKey:nameKey(data.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])}else await createName(data,uid,role)
-        setCategory('pending');setQuery('')
-      }else if(editing){if(demo)applyLocal(editing,'edited',data);else await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data)}
-    },'Nome salvo.')
+        if(demo){const now=Date.now();setNames(old=>[...old,{...data,nameKey:nameKey(data.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])}else reconcile(await createName(data,uid,role))
+      }else if(editing){if(demo)applyLocal(editing,'edited',data);else reconcile(await mutateName(editing.id,editing.status,editing.updatedAt,'edited',uid,role,data))}
+    },editing==='new'?'Nome cadastrado em Não analisados.':'Nome salvo.')
     if(ok)setEditing(null)
   }
-  function change(n:NameRecord,action:'approve'|'reject'|'reopen'){
+  function change(n:NameRecord,action:'approve'|'reject'|'reopen'|'defer'){
     setError('')
-    const description=action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
-    setConfirm({title:(action==='approve'?'Aprovar ':action==='reject'?'Rejeitar ':'Reavaliar ')+n.name+'?',description,label:action==='approve'?'Aprovar':action==='reject'?'Rejeitar':'Reabrir',danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else await mutateName(n.id,n.status,n.updatedAt,action,uid,role)}})
+    const description=action==='defer'?'O nome ficará em análise até a mãe decidir se aprova ou rejeita.':action==='approve'?(role==='mother'?'O nome seguirá para a avaliação do pai.':'O nome entrará na lista dos aprovados pelo casal.'):action==='reject'?'O nome entrará na lista de rejeitados.':'O nome voltará para a primeira etapa, para uma nova avaliação da mãe.'
+    const labels={defer:'Colocar em análise',approve:'Aprovar',reject:'Rejeitar',reopen:'Reavaliar'}
+    setConfirm({title:labels[action]+' '+n.name+'?',description,label:labels[action],danger:action==='reject',run:async()=>{if(demo)applyLocal(n,action);else reconcile(await mutateName(n.id,n.status,n.updatedAt,action,uid,role))}})
   }
   function remove(n:NameRecord){
-    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(demo)setNames(old=>old.filter(x=>x.id!==n.id));else await deleteName(n.id,n.status,n.updatedAt)}})
+    setError('');setConfirm({title:'Excluir '+n.name+'?',description:'O nome e o histórico serão excluídos definitivamente.',label:'Excluir',danger:true,run:async()=>{if(!demo)await deleteName(n.id,n.status,n.updatedAt);reconcile({id:n.id,record:null})}})
   }
   function exportCSV(){
     const escape=(value:string)=>'"'+(/^[\s]*[=+\-@\t\r\n]/.test(value)?"'"+value:value).replaceAll('"','""')+'"'
@@ -97,7 +113,7 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
   }
   function newName(){if(blocked)return;setError('');setEditing('new')}
   async function importOne(fields:NameFields){
-    if(!demo) return createName(fields,uid,role)
+    if(!demo){reconcile(await createName(fields,uid,role));return}
     const now=Date.now()
     setNames(old=>[...old,{...fields,nameKey:nameKey(fields.name),id:crypto.randomUUID(),status:'pending',createdBy:uid,createdAt:now,updatedAt:now,history:[{action:'created',role,uid,from:'new',to:'pending',at:now}]}])
   }
@@ -106,19 +122,34 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen(true)}}><Upload size={18}/> Importar nomes</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
     <section className="progress"><div className="progress-main"><small>Avaliação da mãe</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
-    <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>setCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
+    <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
     <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions"><button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
-    <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado ou origem…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>setQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>setSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
+    <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado ou origem…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>changeQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>changeSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
     {error&&<div className="message error" role="alert"><AlertCircle size={18}/><span>{error}</span><button className="plain" onClick={()=>setError('')} aria-label="Dispensar"><X size={17}/></button></div>}
     {success&&<div className="message success" role="status"><Check size={18}/>{success}</div>}
-    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{visible.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}{(n.meaning||n.origin)&&<p>{[n.meaning,n.origin].filter(Boolean).join(' · ')}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canReview(role,n.status)&&<><button className="reject" disabled={blocked} onClick={()=>change(n,'reject')}><X size={17}/> Rejeitar</button><button className="approve" disabled={blocked} onClick={()=>change(n,'approve')}><Check size={18}/> Aprovar</button></>}{n.status==='pending'&&<button className="icon-btn small" aria-label={'Editar '+n.name} title="Editar" disabled={blocked} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/></button>}{n.status!=='pending'&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={blocked} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico e detalhes" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
+    {!loading&&<div className="pagination-toolbar"><PageSizeControl size={pageSize} onChange={changePageSize}/><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={setPage}/></div>}
+    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{paged.items.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}{(n.meaning||n.origin)&&<p>{[n.meaning,n.origin].filter(Boolean).join(' · ')}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='in_analysis'?'Aguardando decisão da mãe':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canDefer(role,n.status)&&<button className="defer" disabled={blocked} onClick={()=>change(n,'defer')}><Hourglass size={17}/> Em análise</button>}{canReview(role,n.status)&&<><button className="reject" disabled={blocked} onClick={()=>change(n,'reject')}><X size={17}/> Rejeitar</button><button className="approve" disabled={blocked} onClick={()=>change(n,'approve')}><Check size={18}/> Aprovar</button></>}{n.status==='pending'&&<button className="icon-btn small" aria-label={'Editar '+n.name} title="Editar" disabled={blocked} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/></button>}{canReopen(role,n.status)&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={blocked} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico e detalhes" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
     {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.at)}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
+    {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
-    {importOpen&&<ImportModal existing={names} write={importOne} close={()=>{setImportOpen(false);setCategory('pending');setQuery('')}}/>}
+    {importOpen&&<ImportModal existing={names} write={importOne} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
     {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
     {surnameOpen&&<Modal title="Visualizar nome completo" close={()=>setSurnameOpen(false)}><form onSubmit={e=>{e.preventDefault();localStorage.setItem('nf-surname',surnameDraft.trim());setSurname(surnameDraft.trim());setSurnameOpen(false)}}><label>Sobrenomes<input value={surnameDraft} maxLength={150} onChange={e=>setSurnameDraft(e.target.value)} placeholder="Ex.: Dias de Carvalho Gama"/></label><p>Preferência salva somente neste dispositivo, sem alterar os nomes cadastrados.</p><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setSurnameOpen(false)}>Cancelar</button><button type="submit" className="primary">Salvar</button></div></form></Modal>}
   </main>
+}
+const pageSizeOptions=[10,20,25,50,100,200,500]
+function PageSizeControl({size,onChange}:{size:number;onChange:(n:number)=>void}){
+  const [custom,setCustom]=useState(!pageSizeOptions.includes(size)),[draft,setDraft]=useState(String(size))
+  const valid=validPageSize(draft)
+  function select(value:string){
+    if(value==='custom'){setCustom(true);setDraft(String(size));return}
+    setCustom(false);onChange(Number(value))
+  }
+  return <div className="page-size"><label>Nomes por página <select aria-label="Nomes por página" value={custom?'custom':String(size)} onChange={e=>select(e.target.value)}>{pageSizeOptions.map(n=><option key={n} value={n}>{n}</option>)}<option value="custom">Personalizar</option></select></label>{custom&&<form onSubmit={e=>{e.preventDefault();if(valid!==null)onChange(valid)}} className="custom-page-size"><input type="number" min={1} max={maxPageSize} step={1} inputMode="numeric" aria-label="Quantidade personalizada de nomes por página" value={draft} onChange={e=>setDraft(e.target.value)}/><button type="submit" className="secondary" disabled={valid===null}>Aplicar</button></form>}</div>
+}
+function PageNavigation({page,pages,start,end,total,onChange}:{page:number;pages:number;start:number;end:number;total:number;onChange:(n:number)=>void}){
+  return <nav className="page-nav" aria-label="Paginação"><span className="page-range" aria-live="polite">{total?start+'–'+end+' de '+total:'0 nomes'}</span><div className="page-buttons"><button className="icon-btn small" title="Primeira página" aria-label="Primeira página" disabled={page<=1} onClick={()=>onChange(1)}><ChevronsLeft size={17}/></button><button className="icon-btn small" title="Página anterior" aria-label="Página anterior" disabled={page<=1} onClick={()=>onChange(page-1)}><ChevronLeft size={17}/></button><span className="page-number">Página {page} de {pages}</span><button className="icon-btn small" title="Próxima página" aria-label="Próxima página" disabled={page>=pages} onClick={()=>onChange(page+1)}><ChevronRight size={17}/></button><button className="icon-btn small" title="Última página" aria-label="Última página" disabled={page>=pages} onClick={()=>onChange(pages)}><ChevronsRight size={17}/></button></div></nav>
 }
 function NameForm({initial,isNew,busy,error,save,close}:{initial:NameFields;isNew:boolean;busy:boolean;error:string;save:(x:NameFields)=>Promise<void>;close:()=>void}){
   const [fields,setFields]=useState<NameFields>({name:initial.name,meaning:initial.meaning,origin:initial.origin,notes:initial.notes})
