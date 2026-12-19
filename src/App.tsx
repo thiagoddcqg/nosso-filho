@@ -6,9 +6,9 @@ import { auth,db,provider } from './firebase'
 import { createName,mutateName,deleteName,watchNames,DuplicateNameError } from './data'
 import { canDelete,canReview,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
 
-import {builtInRows,planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
+import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 
-const VERSION='1.2.0'
+const VERSION='1.3.0'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
@@ -131,8 +131,8 @@ function ImportModal({existing,write,close}:{existing:NameRecord[];write:(fields
   const [plan,setPlan]=useState<ImportPlan|null>(null),[source,setSource]=useState(''),[error,setError]=useState('')
   const [reading,setReading]=useState(false),[running,setRunning]=useState(false)
   const [result,setResult]=useState<ImportResult|null>(null)
-  const [mode,setMode]=useState<'text'|'file'|'seed'>('text'),[textList,setTextList]=useState('')
-  function changeMode(next:'text'|'file'|'seed'){
+  const [mode,setMode]=useState<'text'|'file'>('text'),[textList,setTextList]=useState('')
+  function changeMode(next:'text'|'file'){
     setMode(next);setPlan(null);setSource('');setError('')
   }
   function analyzeText(){
@@ -170,11 +170,9 @@ function ImportModal({existing,write,close}:{existing:NameRecord[];write:(fields
       <div className="import-modes" role="group" aria-label="Forma de importação">
         <button type="button" className={mode==='text'?'active':''} aria-pressed={mode==='text'} disabled={reading||running} onClick={()=>changeMode('text')}>Colar nomes</button>
         <button type="button" className={mode==='file'?'active':''} aria-pressed={mode==='file'} disabled={reading||running} onClick={()=>changeMode('file')}>Arquivo</button>
-        <button type="button" className={mode==='seed'?'active':''} aria-pressed={mode==='seed'} disabled={reading||running} onClick={()=>changeMode('seed')}>500 sugestões</button>
       </div>
       {mode==='text'&&<><label>Lista de nomes<textarea className="import-text" aria-label="Lista de nomes" rows={7} spellCheck={false} maxLength={1000000} value={textList} placeholder={'Francisco\nMiguel\nJoão Pedro\nGabriel'} onChange={e=>{setTextList(e.target.value);setPlan(null);setError('')}}/></label><small>Um nome por linha, ou separe por vírgula ou ponto e vírgula. Nomes compostos são preservados. Até 5.000 nomes por lista.</small><button className="secondary full" disabled={!textList.trim()||running||reading} onClick={analyzeText}><Check size={18}/> Analisar lista</button></>}
       {mode==='file'&&<><label>Selecione um arquivo Excel (.xlsx) ou CSV<input type="file" accept=".csv,.xlsx" disabled={running||reading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void fileSelected(file)}}/></label><small>Colunas: Nome (obrigatória), Significado, Origem e Observações.</small></>}
-      {mode==='seed'&&<button className="secondary full" disabled={running||reading} onClick={()=>prepare(builtInRows(),'Lista de 500 nomes masculinos')}><List size={18}/> Carregar 500 sugestões</button>}
     </div>}
     {reading&&<p role="status">Lendo arquivo…</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}

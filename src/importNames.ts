@@ -1,8 +1,6 @@
 import Papa from 'papaparse'
 import { nameKey, normalize, validate, type NameFields } from './domain'
-import { seedNames } from './seed'
 export type ImportPlan = { rows: NameFields[]; duplicates: number; invalid: number; total: number }
-export const builtInRows = () => seedNames.map(name => ({name,meaning:'',origin:'',notes:''}))
 export function planImport(rows: NameFields[], keys: Iterable<string>): ImportPlan {
   const seen = new Set(keys), valid: NameFields[] = []
   let duplicates = 0, invalid = 0

@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import {seedNames} from '../src/seed.ts'
+import {seedNames} from './fixtures/initialNames.ts'
 import {nameKey} from '../src/domain.ts'
 import {initializeTestEnvironment, assertSucceeds, assertFails} from '@firebase/rules-unit-testing'
 import {doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch, runTransaction, getDocs, collection} from 'firebase/firestore'

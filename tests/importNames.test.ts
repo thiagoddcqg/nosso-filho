@@ -1,9 +1,10 @@
 import {describe,it,expect} from 'vitest'
-import {builtInRows,parseTable,parseTextList,planImport,readImportFile} from '../src/importNames'
+import {parseTable,parseTextList,planImport,readImportFile} from '../src/importNames'
 import {nameKey} from '../src/domain'
+import {seedNames} from './fixtures/initialNames'
 describe('importação em lote',()=>{
-  it('contém exatamente 500 sugestões válidas e distintas',()=>{
-    const p=planImport(builtInRows(),[])
+  it('preserva a validação de uma carga de 500 registros (fixture exclusiva de testes)',()=>{
+    const p=planImport(parseTextList(seedNames.join('\n')),[])
     expect(p.total).toBe(500);expect(p.rows.length).toBe(500)
     expect(p.duplicates).toBe(0);expect(p.invalid).toBe(0)
     expect(planImport(p.rows,p.rows.map(r=>nameKey(r.name))).duplicates).toBe(500)

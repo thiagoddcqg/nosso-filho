@@ -83,7 +83,7 @@ Não cadastre nenhum outro UID. Os papéis só podem ser alterados por um admini
 - Busca ignora maiúsculas e acentos; ordenação por nome ou data; filtros por etapa. A unicidade é validada pelo banco, incluindo inclusões simultâneas e edição de nomes pendentes. João e joao são equivalentes; Mateus e Matheus são nomes distintos.
 - Significado, origem e observações são opcionais e podem ser inseridos manualmente ou importados.
 - Colagem direta de até 5.000 nomes: Importar nomes → Colar nomes → cole um nome por linha (ou separados por vírgula ou ponto e vírgula) → Analisar lista → Importar. Nomes compostos são preservados; significados, origens e observações ficam vazios.
-- Importação de CSV UTF-8 e Excel .xlsx (primeira aba), com cabeçalho Nome e colunas opcionais Significado, Origem e Observações. Inclui uma lista de 500 sugestões masculinas, simples e compostas, sem significado ou origem preenchidos. Todos os nomes novos iniciam como pendentes. A carga ignora repetidos e inválidos, sem sobrescrever registros. Até 5.000 linhas por arquivo (5 MB); durante a carga mantenha a janela aberta. Se houver erro, tente novamente: o índice impede repetir os registros já salvos.
+- Importação de CSV UTF-8 e Excel .xlsx (primeira aba), com cabeçalho Nome e colunas opcionais Significado, Origem e Observações. Todos os nomes novos iniciam como pendentes. A carga ignora repetidos e inválidos, sem sobrescrever registros. Até 5.000 linhas por arquivo (5 MB); durante a carga mantenha a janela aberta. Se houver erro, tente novamente: o índice impede repetir os registros já salvos.
 - A coleção nameKeys é criada automaticamente; não crie nem altere seus documentos manualmente. Ela reserva um nome mesmo quando rejeitado. A exclusão definitiva libera a chave.
 - Visualização opcional com sobrenomes (preferência local em cada dispositivo), tema claro/escuro e exportação de todos os nomes em CSV.
 
@@ -91,17 +91,17 @@ As regras do Firestore validam papel, transição, campos e autor do evento. Atu
 
 ## 5. Desenvolvimento e atualização
 
-### Atualização 1.1.0 → 1.2.0
+### Atualização 1.1.0 ou 1.2.0 → 1.3.0
 
-Substitua os arquivos do repositório pelos desta versão e publique no GitHub Pages. Nenhuma mudança no Firestore é necessária se as regras da v1.1.0 já foram publicadas. Dados e avaliações são preservados.
+Substitua os arquivos do repositório pelos desta versão e publique no GitHub Pages. Nenhuma mudança no Firestore é necessária se as regras da v1.1.0 já foram publicadas. Dados e avaliações são preservados. A v1.3.0 remove a opção de carregar as 500 sugestões iniciais da interface, sem remover registros do banco. A lista histórica existe apenas como referência para testes automatizados.
 
-### Atualização 1.0.0 → 1.2.0 (banco ainda sem nomes)
+### Atualização 1.0.0 → 1.3.0 (banco ainda sem nomes)
 
 1. Confira se não há documentos em `names`. O cadastro de autorização `members` deve ser mantido.
 2. No Firebase Console, Firestore → Regras, substitua todo o conteúdo pelo novo arquivo `firestore.rules` e publique. Confira se a publicação foi aceita. A interface antiga ficará temporariamente impedida de cadastrar nomes.
 3. Mescle os arquivos desta versão no repositório existente (preserve .git e a configuração do GitHub Actions). Faça commit e push para main; aguarde a publicação do site.
-4. Reabra o site. Confirme que aparece v1.2.0. Cadastre um nome de teste e tente cadastrá-lo de novo com outra caixa/acento. Exclua o nome de teste pela aplicação caso deseje.
-5. Clique em Importar nomes → Carregar 500 sugestões → Importar 500 nomes. Acompanhe o resultado.
+4. Reabra o site. Confirme que aparece v1.3.0. Cadastre um nome de teste e tente cadastrá-lo de novo com outra caixa/acento. Exclua o nome de teste pela aplicação caso deseje.
+5. Clique em Importar nomes e cole sua lista ou selecione um arquivo. Acompanhe o resultado.
 
 A atualização foi preparada para banco sem nomes. Se houver registros antigos sem `nameKey`, não publique/importe até realizar migração de índices; o aplicativo bloqueia as alterações quando encontra esses registros. Não remova `members`. As regras têm efeito sobre clientes Firebase, não sobre o Console administrativo ou Admin SDK (não utilize esses caminhos para inserir nomes sem transação equivalente).
 
@@ -131,7 +131,7 @@ O GitHub Actions instala dependências, executa os testes do domínio, compila e
 
 Com o JDK 21 ou superior instalado, execute `npm run test:rules`. O comando baixa a CLI do Firebase e executa o emulador **apenas local** com o projeto fictício `demo-nosso-filho`; não usa dados reais. Testa acesso de terceiros, restrição de papéis, sequência de aprovação, alteração indevida, reabertura e o índice de unicidade (concorrência, alteração, exclusão e tentativa de contornar o índice).
 
-Na preparação da v1.2.0, os 14 testes unitários e o build de produção foram executados com sucesso. Na v1.1.0, os testes no emulador do Firestore (incluindo uma carga de 500 nomes únicos e tentativas de duplicidade) passaram; as regras não mudaram na v1.2.0. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
+Na preparação da v1.3.0, os 14 testes unitários e o build de produção foram executados com sucesso. Na v1.1.0, os testes no emulador do Firestore (incluindo uma carga de 500 nomes únicos e tentativas de duplicidade) passaram; as regras permanecem iguais na v1.3.0. A planilha Excel foi lida pelo mesmo leitor utilizado no aplicativo. O Firebase real não foi alterado.
 
 ## 6. Celular e atualizações
 
@@ -143,7 +143,7 @@ Abra o link pelo Chrome do Android e use o botão de instalação ou o menu **Ad
 - `src/domain.ts` – regras de negócio e filtros
 - `src/data.ts` – sincronização e transações Firebase
 - `src/importNames.ts` – leitura e validação da carga em lote
-- `src/seed.ts` – 500 sugestões masculinas selecionadas
+- `tests/fixtures/initialNames.ts` – lista histórica exclusiva para testes de importação
 - `src/firebase.ts` – configuração do SDK
 - `src/styles.css` – layout responsivo e temas
 - `firestore.rules` – autorização e validação no banco
