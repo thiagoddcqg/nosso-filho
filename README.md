@@ -92,6 +92,19 @@ As regras do Firestore validam papel, transição, campos e autor do evento. Atu
 
 ## 5. Desenvolvimento e atualização
 
+### Atualização 1.6.1 → 1.7.0
+- Publique o novo arquivo `firestore.rules` no Firebase Console antes de abrir a nova função. A coleção `ingestions` e seu documento `ibge2022` são criados automaticamente ao confirmar o primeiro lote.
+- Em **Sincronizar IBGE** (ou Importar nomes → Sincronizar IBGE), consulte o próximo lote de até 1.000 posições consecutivas do ranking nacional masculino do [Censo 2022](https://censo2022.ibge.gov.br/nomes/). Endpoint: `https://servicodados.ibge.gov.br/api/v3/nomes/2022/localidade/0/ranking/nome?page=1&sexo=M`.
+- Confira a prévia e confirme. Só cria prenomes simples ainda inexistentes, no status inicial; não sobrescreve registros, não exclui nomes e não modifica avaliações. Nomes unissex registrados no sexo masculino também podem constar do ranking. A grafia pode não incluir acentos.
+- O controle compartilhado mostra lotes concluídos, posições processadas, novos nomes dos lotes concluídos, data, perfil, duplicatas e inválidos. Se um lote não tiver novos nomes, confirme sua conclusão para liberar o próximo. Se uma consulta ou gravação falhar, a posição permanece no último lote concluído; retomar ignora nomes já gravados. O total de novos nos lotes concluídos não contabiliza inserções de tentativas interrompidas, embora elas permaneçam no cadastro.
+- A consulta depende da disponibilidade do endpoint no navegador. Se houver erro de rede/CORS, use a importação manual. Os dados são censitários, não registros em tempo real. Não há sincronização em segundo plano nem nova credencial.
+- A confirmação de cada lote grava somente os nomes novos e o histórico/posição de ingestão no Firebase. Nenhuma migração precisa ser executada.
+
+### Atualização 1.6.0 → 1.6.1
+
+- **Não analisados** ocupa a primeira posição entre as categorias, inclusive em destaque no celular. **Todos** aparece logo em seguida; os demais filtros mantêm a ordem anterior.
+- Os filtros iniciais de cada perfil, as regras do Firestore e os dados permanecem inalterados.
+
 ### Atualização 1.5.0 → 1.6.0
 
 - A mãe entra diretamente em **Não analisados** e o pai em **Aprovados pela mãe**, podendo mudar o filtro a qualquer momento. **Todos** continua exibindo todos os estados.

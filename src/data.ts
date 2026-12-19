@@ -72,3 +72,27 @@ export async function deleteName(id: string, expectedStatus: NameRecord['status'
     tx.delete(doc(d,'nameKeys',data.nameKey))
   })
 }
+
+// Controle compartilhado da ingestão do ranking masculino de 2022.
+import {emptyIbgeIngestion,ibgeBatchSize,type IbgeIngestion,type IbgeBatchSummary} from './ibgeNames'
+function decodeIngestion(data:DocumentData|undefined):IbgeIngestion{
+  if(!data)return emptyIbgeIngestion()
+  return {nextOffset:data.nextOffset,finished:data.finished,history:data.history.map((entry:Omit<IbgeBatchSummary,'at'>&{at:Timestamp})=>({...entry,at:time(entry.at)}))}
+}
+export function watchIbgeIngestion(onData:(record:IbgeIngestion)=>void,onError:(error:Error)=>void){
+  return onSnapshot(doc(database(),'ingestions','ibge2022'),snapshot=>onData(decodeIngestion(snapshot.data())),onError)
+}
+/** O cursor avança apenas após todas as inclusões/duplicatas/invalidos do lote serem resolvidos. */
+export async function completeIbgeBatch(batch:Omit<IbgeBatchSummary,'at'|'uid'|'role'>,uid:string,role:Role){
+  if(batch.received!==batch.end-batch.start||batch.received>ibgeBatchSize||batch.created+batch.duplicates+batch.invalid!==batch.received||(!batch.finished&&batch.received!==ibgeBatchSize))
+    throw new Error('O lote não foi integralmente processado.')
+  const d=database(),ref=doc(d,'ingestions','ibge2022')
+  return runTransaction(d,async tx=>{
+    const current=(await tx.get(ref)).data()
+    const offset=current?.nextOffset??0
+    if(current?.finished||offset>batch.start)return false
+    if(offset!==batch.start)throw new Error('O controle de ingestão mudou. Consulte o próximo lote.')
+    tx.set(ref,{nextOffset:batch.end,finished:batch.finished,history:[...(current?.history??[]),{...batch,uid,role,at:Timestamp.now()}],updatedBy:uid,updatedAt:serverTimestamp()})
+    return true
+  })
+}

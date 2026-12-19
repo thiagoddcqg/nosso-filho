@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canReview,canDelete,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canReview,canDelete,canDefer,canReopen,motherDecided,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
@@ -91,6 +91,9 @@ describe('unicidade de nomes',()=>{
 describe('sincronização e paginação da lista',()=>{
   const record=(id:string,name:string,status:NameRecord['status']='pending',updatedAt=1):NameRecord=>({
     id,name,nameKey:nameKey(name),meaning:'',origin:'',notes:'',status,updatedAt,createdAt:1,createdBy:'mother-test',history:[]
+  })
+  it('exibe Não analisados primeiro e Todos em seguida',()=>{
+    expect(categories.map(c=>c.id)).toEqual(['pending','all','in_analysis','rejected','mother_approved','approved'])
   })
   it('abre a lista na etapa de avaliação de cada perfil',()=>{
     expect(defaultCategory('mother')).toBe('pending')

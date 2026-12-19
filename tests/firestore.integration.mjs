@@ -28,6 +28,25 @@ try {
     await setDoc(doc(db,'members','mother-test'),{role:'mother'})
     await setDoc(doc(db,'members','father-test'),{role:'father'})
   })
+  // Controle de ingestão compartilhado, sequencial, append-only e exclusivo dos membros.
+  const ciM=doc(mother,'ingestions','ibge2022'),ciF=doc(father,'ingestions','ibge2022'),ciO=doc(outsider,'ingestions','ibge2022')
+  const batch1={start:0,end:1000,received:1000,created:300,duplicates:699,invalid:1,finished:false,at:Timestamp.now(),uid:'mother-test',role:'mother'}
+  const makeControl=(history,uid,finished=false)=>({nextOffset:history.at(-1).end,history,finished,updatedBy:uid,updatedAt:serverTimestamp()})
+  await assertSucceeds(getDoc(ciM))
+  await assertFails(getDoc(ciO))
+  await assertFails(setDoc(ciO,makeControl([batch1],'outsider-test')))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,start:100,end:1100}],'mother-test')))
+  await assertFails(setDoc(ciM,makeControl([{...batch1,created:301}],'mother-test')))
+  await assertSucceeds(setDoc(ciM,makeControl([batch1],'mother-test')))
+  await assertSucceeds(getDoc(ciF))
+  await assertFails(deleteDoc(ciM))
+  const batch2={start:1000,end:2000,received:1000,created:800,duplicates:200,invalid:0,finished:false,at:Timestamp.now(),uid:'father-test',role:'father'}
+  await assertFails(setDoc(ciF,makeControl([batch2],'father-test')))
+  await assertFails(setDoc(ciF,makeControl([batch1,{...batch2,start:1100,end:2100}],'father-test')))
+  await assertSucceeds(setDoc(ciF,makeControl([batch1,batch2],'father-test')))
+  const lastBatch={start:2000,end:2002,received:2,created:1,duplicates:1,invalid:0,finished:true,at:Timestamp.now(),uid:'mother-test',role:'mother'}
+  await assertSucceeds(setDoc(ciM,makeControl([batch1,batch2,lastBatch],'mother-test',true)))
+  await assertFails(setDoc(ciM,makeControl([batch1,batch2,lastBatch,{...lastBatch,start:2002,end:2004}],'mother-test',true)))
   const m=doc(mother,'names','n1'), f=doc(father,'names','n1'), o=doc(outsider,'names','n1')
   await assertFails(setDoc(doc(outsider,'members','outsider-test'),{role:'mother'}))
   await assertFails(setDoc(o,data('outsider-test','mother')))

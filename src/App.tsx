@@ -3,12 +3,13 @@ import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock,
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
 import { doc,onSnapshot } from 'firebase/firestore'
 import { auth,db,provider } from './firebase'
-import { createName,mutateName,deleteName,watchNames,DuplicateNameError } from './data'
+import { createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,DuplicateNameError } from './data'
 import { canDelete,canReview,canDefer,canReopen,motherDecided,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type NameUpdate,type Role,type Sort } from './domain'
 
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
+import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
-const VERSION='1.6.0'
+const VERSION='1.7.0'
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
 const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_approved:Heart,approved:CheckCheck}
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
@@ -48,7 +49,7 @@ export default function App(){
   <footer>Nosso Filho · v{VERSION}</footer></>
 }
 function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean;switchRole:(r:Role)=>void}){
-  const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState(false)
+  const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState<'text'|'ibge'|false>(false)
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
   const [pageSize,setPageSize]=useState(()=>validPageSize(localStorage.getItem('nf-page-size'))??defaultPageSize)
@@ -119,7 +120,7 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
   }
   return <main className="workspace">
     {demo&&<div className="demo"><div><b>Modo demonstração</b><small>Dados temporários, sem sincronização.</small></div><div className="switch"><button className={role==='mother'?'selected':''} onClick={()=>switchRole('mother')}>Mãe</button><button className={role==='father'?'selected':''} onClick={()=>switchRole('father')}>Pai</button></div></div>}
-    <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen(true)}}><Upload size={18}/> Importar nomes</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
+    <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen('text')}}><Upload size={18}/> Importar nomes</button><button className="secondary" disabled={blocked||demo} onClick={()=>{setError('');setImportOpen('ibge')}}><Download size={18}/> Sincronizar IBGE</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
     <section className="progress"><div className="progress-main"><small>Avaliação da mãe</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Avaliação da mãe" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
     <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
@@ -132,7 +133,7 @@ function Workspace({role,uid,demo,switchRole}:{role:Role;uid:string;demo:boolean
     {expanded.includes(n.id)&&<div className="history">{n.notes&&<p className="notes"><b>Observações</b><br/>{n.notes}</p>}<h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.at)}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
     {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
-    {importOpen&&<ImportModal existing={names} write={importOne} close={()=>setImportOpen(false)}/>}
+    {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importOne} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
     {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}
     {surnameOpen&&<Modal title="Visualizar nome completo" close={()=>setSurnameOpen(false)}><form onSubmit={e=>{e.preventDefault();localStorage.setItem('nf-surname',surnameDraft.trim());setSurname(surnameDraft.trim());setSurnameOpen(false)}}><label>Sobrenomes<input value={surnameDraft} maxLength={150} onChange={e=>setSurnameDraft(e.target.value)} placeholder="Ex.: Dias de Carvalho Gama"/></label><p>Preferência salva somente neste dispositivo, sem alterar os nomes cadastrados.</p><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setSurnameOpen(false)}>Cancelar</button><button type="submit" className="primary">Salvar</button></div></form></Modal>}
@@ -157,20 +158,39 @@ function NameForm({initial,isNew,busy,error,save,close}:{initial:NameFields;isNe
   const submit=(e:FormEvent)=>{e.preventDefault();void save(fields)}
   return <Modal title={isNew?'Cadastrar nome':'Editar nome'} close={close}><form onSubmit={submit} className="name-form"><label>Nome *<input autoFocus required maxLength={100} placeholder="Ex.: Francisco" value={fields.name} onChange={e=>change('name',e.target.value)}/><small>Somente um nome, sem espaços internos ou hífens.</small></label><label>Significado <small>(opcional)</small><input maxLength={250} placeholder="Significado do nome" value={fields.meaning} onChange={e=>change('meaning',e.target.value)}/></label><label>Origem <small>(opcional)</small><input maxLength={100} placeholder="Ex.: latim" value={fields.origin} onChange={e=>change('origin',e.target.value)}/></label><label>Observações <small>(opcional)</small><textarea rows={3} maxLength={1000} placeholder="O que torna o nome especial?" value={fields.notes} onChange={e=>change('notes',e.target.value)}/></label>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>Cancelar</button><button className="primary" disabled={busy} type="submit">{busy?'Salvando…':isNew?'Cadastrar':'Salvar'}</button></div></form></Modal>
 }
-type ImportResult={created:number;duplicates:number;failed:number;processed:number;error:string}
-function ImportModal({existing,write,close}:{existing:NameRecord[];write:(fields:NameFields)=>Promise<void>;close:()=>void}){
+type ImportResult={created:number;duplicates:number;failed:number;processed:number;error:string;checkpoint?:string}
+function ImportModal({initialMode,existing,write,uid,role,demo,close}:{initialMode:'text'|'ibge';existing:NameRecord[];write:(fields:NameFields)=>Promise<void>;uid:string;role:Role;demo:boolean;close:()=>void}){
   const [plan,setPlan]=useState<ImportPlan|null>(null),[source,setSource]=useState(''),[error,setError]=useState('')
   const [reading,setReading]=useState(false),[running,setRunning]=useState(false)
   const [result,setResult]=useState<ImportResult|null>(null)
-  const [mode,setMode]=useState<'text'|'file'>('text'),[textList,setTextList]=useState('')
-  function changeMode(next:'text'|'file'){
-    setMode(next);setPlan(null);setSource('');setError('')
+  const [mode,setMode]=useState<'text'|'file'|'ibge'>(initialMode),[textList,setTextList]=useState('')
+  const [ibgeProgress,setIbgeProgress]=useState<IbgeProgress|null>(null),[ibgeBatch,setIbgeBatch]=useState<IbgeBatch|null>(null)
+  const [ingestion,setIngestion]=useState<IbgeIngestion|null>(null),[ingestionError,setIngestionError]=useState('')
+  const ibgeAbort=useRef<AbortController|null>(null)
+  useEffect(()=>()=>ibgeAbort.current?.abort(),[])
+  useEffect(()=>{if(mode!=='ibge'||demo)return;setIngestion(null);setIngestionError('');return watchIbgeIngestion(setIngestion,e=>{setIngestion(null);setIngestionError(errText(e))})},[mode,demo])
+  function changeMode(next:'text'|'file'|'ibge'){
+    setMode(next);setPlan(null);setSource('');setError('');setIbgeBatch(null);setIbgeProgress(null)
   }
   function analyzeText(){
     setPlan(null);setError('')
     try{prepare(parseTextList(textList),'Lista colada')}catch(e){setError(errText(e))}
   }
   const prepare=(rows:NameFields[],label:string)=>{setSource(label);setPlan(planImport(rows,existing.map(n=>nameKey(n.name))));setResult(null);setError('')}
+  async function queryIbge(){
+    if(!ingestion||ingestion.finished||demo)return
+    setReading(true);setError('');setPlan(null);setResult(null);setIbgeBatch(null)
+    const controller=new AbortController()
+    ibgeAbort.current=controller
+    const start=ingestion.nextOffset
+    setIbgeProgress({received:0,target:ibgeBatchSize,page:0})
+    try{
+      const batch=await fetchIbgeBatch(start,setIbgeProgress,controller.signal)
+      if(!controller.signal.aborted){setIbgeBatch(batch);prepare(batch.rows,'IBGE · Censo 2022 · Ranking masculino')}
+    }catch(e){setError(errText(e))}finally{
+      ibgeAbort.current=null;setReading(false)
+    }
+  }
   async function fileSelected(file?:File){
     if(!file)return
     setReading(true);setError('');setPlan(null);setResult(null)
@@ -178,6 +198,9 @@ function ImportModal({existing,write,close}:{existing:NameRecord[];write:(fields
   }
   async function start(){
     if(!plan||running||result)return
+    if(mode==='ibge'&&(!ibgeBatch||!ingestion||ingestion.finished||ingestion.nextOffset!==ibgeBatch.start)){
+      setError('O controle de ingestão mudou em outro dispositivo. Consulte o próximo lote.');return
+    }
     setRunning(true)
     const r:ImportResult={created:0,duplicates:plan.duplicates,failed:0,processed:0,error:''}
     setResult({...r})
@@ -192,23 +215,42 @@ function ImportModal({existing,write,close}:{existing:NameRecord[];write:(fields
         // Interrompe em caso de falha real; uma nova tentativa ignora o que já foi salvo.
         if(r.failed)break
       }
+      if(mode==='ibge'&&ibgeBatch&&!r.failed){
+        try{
+          const committed=await completeIbgeBatch({start:ibgeBatch.start,end:ibgeBatch.end,received:plan.total,created:r.created,duplicates:r.duplicates,invalid:plan.invalid,finished:ibgeBatch.finished},uid,role)
+          r.checkpoint=committed?'Lote concluído e posição de ingestão salva.':'Lote já concluído em outro dispositivo.'
+        }catch(e){r.error='Não foi possível salvar a posição de ingestão: '+errText(e)}
+        setResult({...r})
+      }
     }finally{setRunning(false)}
   }
   const safeClose=()=>{if(!running&&!reading)close()}
-  return <Modal title="Importar nomes" close={safeClose}>
+  return <Modal title={mode==='ibge'?'Sincronizar IBGE':'Importar nomes'} close={safeClose}>
     <p>Adicione nomes em lote à lista de não analisados. Os registros existentes e suas avaliações serão preservados.</p>
     {!result&&<div className="import-options">
       <div className="import-modes" role="group" aria-label="Forma de importação">
         <button type="button" className={mode==='text'?'active':''} aria-pressed={mode==='text'} disabled={reading||running} onClick={()=>changeMode('text')}>Colar nomes</button>
         <button type="button" className={mode==='file'?'active':''} aria-pressed={mode==='file'} disabled={reading||running} onClick={()=>changeMode('file')}>Arquivo</button>
+        <button type="button" className={mode==='ibge'?'active':''} aria-pressed={mode==='ibge'} disabled={reading||running} onClick={()=>changeMode('ibge')}>Sincronizar IBGE</button>
       </div>
       {mode==='text'&&<><label>Lista de nomes<textarea className="import-text" aria-label="Lista de nomes" rows={7} spellCheck={false} maxLength={1000000} value={textList} placeholder={'Francisco\nMiguel\nJoão\nGabriel'} onChange={e=>{setTextList(e.target.value);setPlan(null);setError('')}}/></label><small>Um nome por linha, ou separe por vírgula ou ponto e vírgula. Nomes compostos ou com caracteres inválidos serão ignorados. Até 5.000 nomes por lista.</small><button className="secondary full" disabled={!textList.trim()||running||reading} onClick={analyzeText}><Check size={18}/> Analisar lista</button></>}
       {mode==='file'&&<><label>Selecione um arquivo Excel (.xlsx) ou CSV<input type="file" accept=".csv,.xlsx" disabled={running||reading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void fileSelected(file)}}/></label><small>Colunas: Nome (obrigatória), Significado, Origem e Observações. Apenas nomes simples serão importados.</small></>}
+      {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até 1.000 posições por lote, sempre continuando da última posição concluída.</p>
+      {demo?<small>O controle de ingestão exige uma conta autorizada no Firebase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confirme a publicação das regras desta versão.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
+      <IbgeIngestionPanel ingestion={ingestion}/>
+      {!ingestion.finished&&<button className="secondary full" disabled={reading||running} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}
+      <small>Nomes registrados por homens podem incluir nomes unissex. A fonte pode fornecer grafias sem acentos.</small>
+      {reading&&ibgeProgress&&<div className="ibge-progress" role="status"><div className="track" role="progressbar" aria-label="Consulta IBGE" aria-valuemax={ibgeProgress.target} aria-valuenow={ibgeProgress.received}><div style={{width:ibgeProgress.received/ibgeProgress.target*100+'%'}}/></div><small>{ibgeProgress.received.toLocaleString('pt-BR')} de até {ibgeProgress.target.toLocaleString('pt-BR')} posições consultadas</small><button className="secondary full" onClick={()=>ibgeAbort.current?.abort()}>Cancelar consulta</button></div>}</>}
     </div>}
-    {reading&&<p role="status">Lendo arquivo…</p>}
+    {reading&&mode!=='ibge'&&<p role="status">Lendo arquivo…</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}
-    {plan&&<div className="import-summary"><b>{source}</b><div className="import-counts"><div><strong>{plan.total}</strong><small>Recebidos</small></div><div><strong>{plan.rows.length}</strong><small>Novos</small></div><div><strong>{plan.duplicates}</strong><small>Repetidos</small></div><div><strong>{plan.invalid}</strong><small>Inválidos</small></div></div>{!result&&plan.rows.length>0&&<small>Prévia: {plan.rows.slice(0,8).map(r=>r.name).join(', ')}{plan.rows.length>8?'…':''}</small>}</div>}
-    {result&&plan&&<div className="import-summary" role="status"><b>{running?'Importando…':result.failed?'Importação interrompida':'Importação concluída'}</b><div className="track" role="progressbar" aria-label="Progresso da importação" aria-valuemax={plan.rows.length} aria-valuenow={result.processed}><div style={{width:(plan.rows.length?result.processed/plan.rows.length*100:0)+'%'}}/></div><small>{result.processed} de {plan.rows.length} processados</small><p>{result.created} cadastrados · {result.duplicates} repetidos ignorados · {plan.invalid} inválidos · {result.failed} falharam · {plan.rows.length-result.processed} não processados.</p>{result.error&&<p className="form-error">{result.error} Confira a configuração e tente novamente; os nomes já cadastrados não serão repetidos.</p>}</div>}
-    <div className="modal-actions"><button className="secondary" disabled={running||reading} onClick={safeClose}>{result?'Fechar':'Cancelar'}</button>{!result&&<button className="primary" disabled={!plan?.rows.length||running||reading} onClick={()=>void start()}>Importar {plan?.rows.length??0} {plan?.rows.length===1?'nome':'nomes'}</button>}</div>
+    {plan&&<div className="import-summary"><b>{source}</b>{mode==='ibge'&&ibgeBatch&&<small>{ibgeBatch.rows.length?'Posições '+(ibgeBatch.start+1).toLocaleString('pt-BR')+'–'+ibgeBatch.end.toLocaleString('pt-BR'):'Fim do ranking'}{ibgeBatch.total!==null?' de '+ibgeBatch.total.toLocaleString('pt-BR'):''}. {ibgeBatch.finished?'Último lote.':''}</small>}<div className="import-counts"><div><strong>{plan.total}</strong><small>Recebidos</small></div><div><strong>{plan.rows.length}</strong><small>Novos</small></div><div><strong>{plan.duplicates}</strong><small>Repetidos</small></div><div><strong>{plan.invalid}</strong><small>Inválidos</small></div></div>{!result&&!plan.rows.length&&<small>Nenhum nome novo válido encontrado.</small>}{!result&&plan.rows.length>0&&<small>Prévia: {plan.rows.slice(0,8).map(r=>r.name).join(', ')}{plan.rows.length>8?'…':''}</small>}</div>}
+    {result&&plan&&<div className="import-summary" role="status"><b>{running?'Processando…':result.failed||result.error?'Importação interrompida':'Importação concluída'}</b><div className="track" role="progressbar" aria-label="Progresso da importação" aria-valuemax={Math.max(1,plan.rows.length)} aria-valuenow={plan.rows.length?result.processed:result.checkpoint?1:0}><div style={{width:(plan.rows.length?result.processed/plan.rows.length*100:result.checkpoint?100:0)+'%'}}/></div><small>{result.processed} de {plan.rows.length} processados</small><p>{result.created} cadastrados · {result.duplicates} repetidos ignorados · {plan.invalid} inválidos · {result.failed} falharam · {plan.rows.length-result.processed} não processados.</p>{result.error&&<p className="form-error">{result.error} Confira a configuração e tente novamente; os nomes já cadastrados não serão repetidos.</p>}{result.checkpoint&&<small>{result.checkpoint}</small>}</div>}
+    <div className="modal-actions"><button className="secondary" disabled={running||reading} onClick={safeClose}>{result?'Fechar':'Cancelar'}</button>{result&&mode==='ibge'&&!running&&ingestion&&!ingestion.finished&&<button className="primary" onClick={()=>{setResult(null);setPlan(null);setError('');setIbgeBatch(null);setIbgeProgress(null)}}>{result.error||result.failed?'Retomar lote':'Próximo lote'}</button>}{!result&&<button className="primary" disabled={!plan||(!plan.rows.length&&mode!=='ibge')||running||reading||(mode==='ibge'&&(!ibgeBatch||!ingestion||ingestion.finished||ingestion.nextOffset!==ibgeBatch.start))} onClick={()=>void start()}>{mode==='ibge'?(plan?.rows.length?'Confirmar '+plan.rows.length+' novos nomes':'Concluir lote'):'Importar '+(plan?.rows.length??0)+' '+(plan?.rows.length===1?'nome':'nomes')}</button>}</div>
   </Modal>
+}
+
+function IbgeIngestionPanel({ingestion}:{ingestion:IbgeIngestion}){
+  const history=[...ingestion.history].reverse(),created=history.reduce((sum,b)=>sum+b.created,0)
+  return <div className="import-summary"><b>Controle de ingestão</b><div className="import-counts ibge-counts"><div><strong>{history.length}</strong><small>Lotes concluídos</small></div><div><strong>{ingestion.nextOffset.toLocaleString('pt-BR')}</strong><small>Posições processadas</small></div><div><strong>{created.toLocaleString('pt-BR')}</strong><small>Novos nos lotes concluídos</small></div></div><small>{ingestion.finished?'Ranking concluído.':'Próximo lote: '+(ingestion.nextOffset+1).toLocaleString('pt-BR')+'–'+(ingestion.nextOffset+ibgeBatchSize).toLocaleString('pt-BR')+'.'} Se uma inclusão for interrompida, o próximo acesso consulta o mesmo lote e ignora nomes já cadastrados.</small>{history.length>0&&<details className="ibge-history"><summary>Histórico de lotes</summary>{history.map(b=><div className="ibge-history-row" key={b.start}><b>{b.received?(b.start+1).toLocaleString('pt-BR')+'–'+b.end.toLocaleString('pt-BR'):'Fim do ranking'}</b><small>{date(b.at)} · {roleLabel(b.role)}</small><small>{b.created} novos · {b.duplicates} repetidos · {b.invalid} inválidos</small></div>)}</details>}</div>
 }

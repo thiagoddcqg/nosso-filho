@@ -66,6 +66,31 @@ service cloud.firestore {
         && (event.action == 'edited'
           || afterData.diff(beforeData).affectedKeys().hasOnly(['status','updatedAt','history']));
     }
+    // O controle de ingestão é exclusivo dos perfis membros; os lotes concluídos são imutáveis.
+    function validIbgeIngestion(d, priorOffset, priorHistory) {
+      let b = d.history[d.history.size() - 1];
+      return d.keys().hasOnly(['nextOffset','finished','history','updatedBy','updatedAt'])
+        && d.keys().hasAll(['nextOffset','finished','history','updatedBy','updatedAt'])
+        && d.nextOffset is int && d.nextOffset >= priorOffset && d.nextOffset <= 1000000
+        && d.finished is bool && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+        && d.history is list && d.history.size() <= 1001 && d.history == priorHistory.concat([b])
+        && b is map && b.keys().hasAll(['start','end','received','created','duplicates','invalid','finished','at','uid','role'])
+        && b.keys().hasOnly(['start','end','received','created','duplicates','invalid','finished','at','uid','role'])
+        && b.start == priorOffset && b.end == d.nextOffset && b.received is int
+        && b.received == b.end - b.start && b.received >= 0 && b.received <= 1000
+        && b.created is int && b.created >= 0 && b.duplicates is int && b.duplicates >= 0
+        && b.invalid is int && b.invalid >= 0 && b.created + b.duplicates + b.invalid == b.received
+        && b.finished == d.finished && (d.finished || b.received == 1000)
+        && b.uid == request.auth.uid && b.role == role() && b.at is timestamp
+        && b.at >= request.time - duration.value(10,'m') && b.at <= request.time + duration.value(10,'m');
+    }
+    match /ingestions/ibge2022 {
+      allow get: if member();
+      allow create: if member() && validIbgeIngestion(request.resource.data, 0, []);
+      allow update: if member() && !resource.data.finished
+        && validIbgeIngestion(request.resource.data, resource.data.nextOffset, resource.data.history);
+      allow list, delete: if false;
+    }
     match /members/{uid} {
       // Os dois perfis são criados somente pelo administrador no console.
       allow get: if signedIn() && request.auth.uid == uid;

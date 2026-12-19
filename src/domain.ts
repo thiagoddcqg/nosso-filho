@@ -15,8 +15,8 @@ export const statuses: Record<Status,string> = {
   rejected_mother: 'Rejeitado pela mãe', rejected_father: 'Rejeitado pelo pai'
 }
 export const categories: {id: Category; label: string; detail: string}[] = [
-  {id:'all',label:'Todos',detail:'Todos os nomes cadastrados'},
   {id:'pending',label:'Não analisados',detail:'Aguardando a mãe'},
+  {id:'all',label:'Todos',detail:'Todos os nomes cadastrados'},
   {id:'in_analysis',label:'Em análise',detail:'A mãe está considerando'},
   {id:'rejected',label:'Rejeitados',detail:'Não passaram em um dos filtros'},
   {id:'mother_approved',label:'Aprovados pela mãe',detail:'Aguardando o pai'},
