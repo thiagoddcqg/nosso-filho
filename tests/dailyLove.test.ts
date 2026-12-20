@@ -18,6 +18,10 @@ describe('Recados de amor',()=>{
     }
     expect(seen.size).toBe(187)
   })
+  it('recalcula a contagem quando a DPP é alterada',()=>{
+    expect(dailyLoveNote(at('2027-06-23'),'2027-06-30').daysRemaining).toBe(7)
+    expect(dailyLoveNote(at('2027-06-23'),'2027-06-22').pastDue).toBe(true)
+  })
   it('alinha as datas especiais corretamente',()=>{
     expect(dailyLoveNote(at('2026-12-24')).message).toContain('véspera de Natal')
     expect(dailyLoveNote(at('2026-12-25')).message).toContain('Feliz Natal')

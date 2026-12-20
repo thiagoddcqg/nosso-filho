@@ -198,7 +198,7 @@ export const dailyLoveMessages=[
   'Que você se sinta querida neste momento tão cheio de expectativas. Eu estou aqui, pronto para compartilhar o que vier.',
   'Desejo que cada nova etapa nos encontre sendo pacientes conosco e generosos um com o outro.',
   'Meu amor, já vivemos tantos dias de espera, tantas conversas e tantas escolhas. Que os próximos venham no seu próprio tempo, cercados de carinho.',
-  'Hoje é a data que imaginamos para a chegada do nosso pequeno. Seja qual for o momento real, quero que você saiba: meu maior desejo é seguir vivendo essa história com você.'
+  'A data que imaginamos para a chegada do nosso pequeno. Seja qual for o momento real, quero que você saiba: meu maior desejo é seguir vivendo essa história com você.'
 ] as const
 
 // Mensagens adicionais não presumem que o nascimento ocorreu na data prevista.
@@ -227,15 +227,15 @@ export const beyondLoveMessages=[
 
 const dayMs=86400000
 function dayNumber(iso:string){return Date.parse(iso+'T00:00:00Z')/dayMs}
-const first=dayNumber(loveStart),due=dayNumber(expectedBirth)
+const first=dayNumber(loveStart)
 export function brasiliaDate(now:Date){
   // yyyy-mm-dd sem depender da localização ou do formato do navegador.
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:loveZone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now)
   const get=(t:string)=>parts.find(p=>p.type===t)?.value
   return get('year')+'-'+get('month')+'-'+get('day')
 }
-export function dailyLoveNote(now=new Date()){
-  const date=brasiliaDate(now),day=dayNumber(date),index=day-first
+export function dailyLoveNote(now=new Date(),expectedDate:string=expectedBirth){
+  const date=brasiliaDate(now),day=dayNumber(date),index=day-first,due=dayNumber(expectedDate)
   const message=index>=0&&index<dailyLoveMessages.length?dailyLoveMessages[index]:beyondLoveMessages[((index-dailyLoveMessages.length)%beyondLoveMessages.length+beyondLoveMessages.length)%beyondLoveMessages.length]
   return {date,message,daysRemaining:Math.max(0,due-day),pastDue:day>due}
 }

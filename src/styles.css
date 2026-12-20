@@ -69,3 +69,55 @@
 .daily-love-signature{font-size:13px;font-style:italic;font-weight:600;color:var(--pink)}
 .daily-love-bottom small{font-size:12px;color:var(--muted)}
 @media(max-width:600px){.daily-love-note{padding:16px 14px;gap:12px}.daily-love-icon{width:36px;height:36px;border-radius:12px}.daily-love-icon svg{width:21px;height:21px}.daily-love-content .daily-love-text{font-size:14px}.daily-love-bottom{flex-direction:column;align-items:flex-start;gap:5px}}
+
+/* Cronômetros: área secundária, sem re-renderizar o painel de nomes a cada segundo. */
+.timer-dashboard{--gestation:#ac94e5;--growth-heel:#78cdbb;max-width:760px;margin:auto;display:grid;gap:16px;min-width:0}
+:root[data-theme=light] .timer-dashboard{--gestation:#7054b3;--growth-heel:#217e69}
+.timer-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.timer-tools>p{font-size:13px;max-width:320px}.timer-tools>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.timer-tools .secondary{min-width:44px;padding:10px}
+.timer-card{border:1px solid var(--line);border-radius:17px;padding:17px;background:var(--surface);display:grid;gap:14px;min-width:0}
+.gestation-card{border-left:4px solid var(--gestation)}
+.timer-card-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.timer-card-heading>div:last-child{min-width:0}.timer-card-heading h3{font-size:clamp(17px,3.6vw,22px);line-height:1.2;overflow-wrap:anywhere;margin-top:4px}
+.timer-card-icon{flex:none;width:45px;height:45px;display:grid;place-items:center;background:var(--bg);color:var(--accent);border-radius:13px}
+.gestation-card .timer-card-icon,.growth h3 svg,.restriction-header svg{color:var(--gestation)}
+.timer-date{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--muted);line-height:1.4}
+.timer-date b{color:var(--text)}.timer-date svg{flex:none}
+.timer-subcard{padding:14px;border:1px solid var(--line);border-radius:13px;background:var(--bg);display:grid;gap:12px;min-width:0}
+.gestation-progress-title{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;font-size:14px}
+.gestation-progress-title b,.restriction-header b,.growth h3{display:flex;align-items:center;gap:7px}
+.gestation-progress-title>strong{font-variant-numeric:tabular-nums;color:var(--muted)}
+.gestation-info .track{height:9px}.gestation-info .track>div{background:var(--gestation)}
+.gestation-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.gestation-metrics>div{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:11px;min-width:0;display:grid;align-content:space-between;gap:8px}
+.gestation-metrics small{font-size:12px;line-height:1.4}
+.gestation-metrics strong{font-size:clamp(20px,4.6vw,29px);font-variant-numeric:tabular-nums;letter-spacing:-.04em;line-height:1.25}
+.gestation-metrics strong span{font-size:12px;letter-spacing:0;color:var(--muted);white-space:nowrap}
+.restriction-card{border:1px solid var(--line);border-left:3px solid var(--gestation);border-radius:11px;background:var(--surface);padding:11px;display:grid;gap:9px}
+.restriction-header{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}.restriction-header small{font-size:12px}
+.timer-digits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;text-align:center;min-width:0}
+.timer-digits>div{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 3px;min-width:0;display:grid;gap:4px}
+.timer-digits strong{font-size:clamp(18px,4.7vw,31px);line-height:1.15;letter-spacing:-.04em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.timer-digits small{font-size:clamp(10px,2.8vw,12px);white-space:nowrap}
+.timer-dashboard .timer-note{font-size:12px;line-height:1.6;color:var(--muted);margin:0}
+.timer-note a{color:var(--accent)}
+.growth h3{font-size:16px;letter-spacing:-.01em}.growth>p{font-size:13px;line-height:1.5}
+.growth-highlight{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:13px;flex-wrap:wrap}
+.growth-highlight>div{display:grid;gap:6px}.growth-highlight>div:last-child{text-align:right;margin-left:auto}.growth-highlight b{color:var(--amber);font-size:12px}.growth-highlight small{font-size:12px}
+.growth-highlight strong{font-variant-numeric:tabular-nums;font-size:clamp(26px,5vw,38px);letter-spacing:-.04em}.growth-highlight strong span{font-size:15px;letter-spacing:0}
+.growth-chart{display:block;max-width:100%;width:100%;height:auto;overflow:visible}
+.growth-chart text{fill:var(--muted);font-size:11px}.growth-chart .growth-axis-label{font-weight:600;font-size:11px}
+.growth-grid{stroke:var(--line);stroke-dasharray:4 4;stroke-width:1}
+.growth-line{fill:none;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}.growth-line.rump{stroke:var(--gestation)}.growth-line.heel{stroke:var(--growth-heel)}
+.growth-current{stroke:var(--amber);stroke-dasharray:4 4;stroke-width:1.5}.growth-marker{fill:var(--amber);stroke:var(--bg);stroke-width:2}
+.growth-legend{display:flex;gap:8px 14px;flex-wrap:wrap;color:var(--muted);font-size:12px}.growth-legend span{display:flex;gap:6px;align-items:center}.growth-legend i{width:17px;height:3px;border-radius:3px}.growth-legend .rump{background:var(--gestation)}.growth-legend .heel{background:var(--growth-heel)}
+.growth-food{border:1px solid var(--line);background:var(--surface);border-radius:11px;padding:12px;display:flex;align-items:center;gap:12px}.growth-food>span{font-size:38px;line-height:1;flex:none}.growth-food>div{display:grid;gap:5px;min-width:0}.growth-food small,.growth-food p{font-size:12px;line-height:1.4}.growth-food strong{font-size:16px}
+.timer-form{display:grid;gap:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:14px}.timer-form input,.timer-form textarea{min-width:0}
+.timer-custom{display:grid;gap:12px;min-width:0}.timer-custom-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px}.timer-custom-heading h3{font-size:17px}
+.custom-timer{border-left:3px solid var(--accent)}.timer-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.timer-card-actions .icon-btn:last-child{color:var(--red)}.timer-card-actions .secondary{margin-right:auto}
+.timer-user-notes{white-space:pre-wrap;overflow-wrap:anywhere}.timer-done .timer-card-icon{color:var(--green)}
+@media(max-width:480px){.timer-card{padding:11px;gap:12px}.timer-subcard{padding:10px;gap:10px}.restriction-card{padding:8px}.timer-digits{gap:5px}.timer-digits>div{padding:9px 1px}.gestation-metrics>div{padding:8px}.timer-dashboard .timer-tools .primary{white-space:normal}.timer-tools>div{width:100%;justify-content:flex-end}.timer-card-heading h3{font-size:17px}}
+@media(max-width:360px){.timer-digits small{font-size:9px}.timer-digits strong{font-size:17px}.growth-highlight{padding:9px}.timer-dashboard .gestation-metrics strong{font-size:20px}}
+
+.timer-card-heading .gestation-edit{margin-left:auto;flex:none}

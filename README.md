@@ -1,8 +1,25 @@
-# Nosso Filho 2.1.0 — Supabase
+# Nosso Filho 2.2.0 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.1.0 para a 2.2.0
+
+1. No SQL Editor do mesmo projeto Supabase, execute **supabase-v2.2.0.sql**, entregue separadamente (contém as datas iniciais privadas). O script genérico supabase/upgrade-2.2.0.sql não contém essas datas. É uma migração aditiva e pode ser reexecutada; não apaga nem altera nomes, avaliações, usuários ou configurações existentes.
+2. Copie os arquivos desta versão para o repositório, preserve o .git e as variáveis de publicação já cadastradas. Faça commit e push para a main. Não execute schema.sql novamente em um projeto existente.
+3. Abra a aplicação e clique no novo ícone de cronômetro junto ao dashboard. Teste o cadastro e a visualização no outro perfil.
+
+### Cronômetros (2.2.0)
+
+- O casal pode editar as três datas da gestação pelo lápis no cartão. A configuração é compartilhada pelo Supabase e não é sobrescrita ao executar novamente a atualização. As datas iniciais são inseridas pelo SQL privado, entregue fora do ZIP. Não publique esse arquivo no GitHub.
+
+- A escolha de nomes permanece a tela principal, incluindo os recados diários da mãe.
+- A área secundária inclui a DUM, DPP e o marco de restrição editáveis, idade gestacional, progresso, contagens e gráfico ilustrativo com comparação por alimentos.
+- As datas fixas são calculadas no aparelho, em horário de Brasília, sem API nem consulta a cada segundo; o indicador de restrição não significa liberação médica.
+- Até 100 cronômetros adicionais, compartilhados pelos perfis autorizados, com título, data/hora, observações, edição, conclusão, reabertura e exclusão. A lista é consultada ao abrir a área, voltar a ficar online ou clicar em Atualizar; as alterações retornam a lista atualizada em uma única chamada.
+- Os cronômetros novos são armazenados em uma tabela privada independente do cadastro de nomes, com RLS e acesso somente via funções autorizadas. A criação e edição requerem conexão; as datas da gestação já carregadas funcionam offline. Não há notificações de fundo.
+- Os valores de crescimento são educativos, provenientes da tabela de comprimento do UNSW Embryology; a comparação lúdica está baseada no guia Pregnancy, Birth and Baby. As referências não representam medidas reais nem substituem o pré-natal.
 
 ## Recado de amor do dia (2.1.0)
 
@@ -10,12 +27,12 @@ Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substi
 - São 187 mensagens originais, uma por dia de 19/12/2026 a 23/06/2027, inclusive. A troca acompanha o calendário de Brasília, inclusive se a página permanecer aberta. Há mais 20 recados que se alternam após a data prevista, sem presumir que o nascimento ocorreu.
 - O cartão é assinado "Com amor, Thiago" e mostra os dias restantes até a data prevista (estimativa, não data definitiva).
 - Conteúdo estático em `src/dailyLove.ts`: funciona offline, sem chamadas extras de API, consultas ao Supabase, tabelas ou alterações de banco. As mensagens do pacote público podem ser lidas no código; a restrição por perfil é visual, não de confidencialidade.
-- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração nem executar o SQL novamente.
+- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração original; para os cronômetros use somente o SQL privado supabase-v2.2.0.sql.
 
 ## 1. Criar o destino
 
 1. Abra [Supabase](https://supabase.com/dashboard), crie um projeto no plano Free (ex.: `nosso-filho`). Guarde a senha do banco em local seguro.
-2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
+2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo e, depois, **supabase-v2.2.0.sql** (entregue separadamente). A aplicação fica bloqueada para dados até a migração ser validada e liberada.
 3. No menu Connect ou Settings → API Keys, copie a URL `https://<referência>.supabase.co` e a chave **sb_publishable_...**. Nunca use a chave secret ou service_role no GitHub, na aplicação ou no frontend.
 4. Configure o provedor Google em Authentication → Sign In / Providers. No Google Auth Platform, crie um cliente OAuth Web, configure a origem JavaScript `https://thiagoddcqg.github.io`, e copie o callback exibido pelo provedor Supabase (`https://<referência>.supabase.co/auth/v1/callback`) para as URIs autorizadas. Insira o Client ID e Client Secret apenas na configuração do provedor Google no Supabase. Se o consentimento Google estiver em teste, inclua as duas contas como usuários de teste.
 5. Em Authentication → URL Configuration, defina Site URL e Redirect URLs como `https://thiagoddcqg.github.io/nosso-filho/`. Se usar domínio ou caminho diferente, configure o endereço real exato (preserve a mesma origem para recuperar o IndexedDB).

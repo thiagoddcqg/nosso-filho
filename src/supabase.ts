@@ -1,3 +1,4 @@
+import type {GestationConfig} from './timers'
 import {createClient} from '@supabase/supabase-js'
 const url=String(import.meta.env.VITE_SUPABASE_URL||'').trim().replace(/\/$/,'')
 const key=String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY||'').trim()
@@ -20,7 +21,7 @@ export async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise
   if(error){const err=Object.assign(new Error(error.message),{code:error.code,status});throw err}
   return data as T
 }
-export type Profile={identity:string;role:'mother'|'father';ready:boolean}
+export type Profile={identity:string;role:'mother'|'father';ready:boolean;gestation?:GestationConfig|null}
 export function getProfile(){return rpc<Profile|null>('nf_profile')}
 export async function loginGoogle(){
   if(!auth)throw new Error('Supabase não configurado.')

@@ -11,7 +11,7 @@ try {
   if ($LASTEXITCODE -ne 0 -or $dirty) { throw "Faça backup/commit das alterações atuais antes de prosseguir." }
 } finally { Pop-Location }
 Write-Host "Destino: $target"
-Write-Host "Este script substitui os arquivos de código pelo Nosso Filho v2.1.0. Não altera bancos nem o diretório .git."
+Write-Host "Este script substitui os arquivos de código pelo Nosso Filho v2.2.0. Não altera bancos nem o diretório .git."
 if ((Read-Host "Digite MIGRAR para confirmar") -ne "MIGRAR") { Write-Host "Cancelado."; exit 0 }
 $obsolete=@("firebase.json","firestore.rules","src/firebase.ts","src/firestoreWrites.ts","src/reviewWrites.ts","src/incrementalSync.ts","src/confirmedSnapshots.ts","tests/confirmedSnapshots.test.ts","tests/incrementalSync.test.ts","tests/firestore.integration.mjs","tests/migration.integration.py","scripts/migrar_nomes_simples.py")
 foreach($relative in $obsolete){
