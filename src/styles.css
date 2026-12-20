@@ -121,3 +121,15 @@
 @media(max-width:360px){.timer-digits small{font-size:9px}.timer-digits strong{font-size:17px}.growth-highlight{padding:9px}.timer-dashboard .gestation-metrics strong{font-size:20px}}
 
 .timer-card-heading .gestation-edit{margin-left:auto;flex:none}
+
+/* Lembretes da família: alerta no cabeçalho e confirmação de vencimentos. */
+.timer-nav{position:relative;overflow:visible}
+.timer-notification{position:absolute;top:0;right:-2px;min-width:18px;height:18px;padding:0 4px;border-radius:12px;background:#bc354a;color:#fff;border:1px solid var(--surface);display:grid;place-items:center;line-height:1;font-size:10px;font-weight:800;font-variant-numeric:tabular-nums;pointer-events:none}
+.timer-repeat-select{display:block;width:100%;margin-top:7px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:14px}
+.pending-timers .timer-custom-heading{align-items:center}.pending-timers h3{display:flex;align-items:center;gap:7px;color:var(--red)}
+.timer-pending-total{background:#bc354a;color:#fff;font-size:12px;font-weight:700;border-radius:16px;padding:4px 9px}
+.timer-overdue{border-left-color:var(--red)}.timer-overdue .timer-card-icon,.timer-overdue .timer-overdue-note{color:var(--red)}
+.timer-dashboard .timer-overdue-note{font-size:13px;margin:0}
+.timer-card-actions .primary{margin-right:auto}
+.timer-dashboard .timer-feedback{display:flex;align-items:center;gap:8px;color:var(--green);font-size:13px;margin:0}
+.timer-feedback svg{flex:none}

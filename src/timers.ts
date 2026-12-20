@@ -11,8 +11,15 @@ export function validateGestation(g:GestationConfig){
   if(g.dueDate<=g.startDate||g.restrictionDate<g.startDate||g.restrictionDate>g.dueDate)throw new Error('Confira a ordem das datas: início, restrição e previsão do parto.')
   return g
 }
-export type SharedTimer={id:string;title:string;targetAt:string;notes:string;completed:boolean;revision:number}
-export type TimerDraft={title:string;localDate:string;notes:string}
+export type SharedTimer={id:string;title:string;targetAt:string;notes:string;completed:boolean;revision:number;repeatDaily:boolean;lastConfirmedAt:string|null}
+export type TimerDraft={title:string;localDate:string;notes:string;repeatDaily?:boolean}
+export const isOverdue=(timer:Pick<SharedTimer,'completed'|'targetAt'>,now:number)=>!timer.completed&&Date.parse(timer.targetAt)<=now
+export const overdueCount=(timers:readonly Pick<SharedTimer,'completed'|'targetAt'>[],now:number)=>timers.filter(t=>isOverdue(t,now)).length
+// A recorrência de demonstração mantém o horário local de Brasília (UTC-03).
+export function nextDailyOccurrence(targetAt:string,now:number){
+  const target=Date.parse(targetAt)
+  return new Date(target+Math.max(1,Math.floor((now-target)/dayMs)+1)*dayMs).toISOString()
+}
 export const daysAndWeeks=(days:number)=>({weeks:Math.floor(days/7),days:days%7})
 export function countdown(target:number,now:number){
   const total=Math.max(0,Math.ceil((target-now)/1000))

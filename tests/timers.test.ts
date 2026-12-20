@@ -1,9 +1,17 @@
 import {describe,it,expect} from 'vitest'
-import {countdown,gestation,midnight,validateGestation,dayMs,growthReference,validateTimer,toBrasiliaInput,formatDate} from '../src/timers'
+import {countdown,gestation,midnight,validateGestation,dayMs,growthReference,validateTimer,toBrasiliaInput,formatDate,isOverdue,overdueCount,nextDailyOccurrence} from '../src/timers'
 
 const config={startDate:'2036-09-16',dueDate:'2037-06-23',restrictionDate:'2037-01-20',revision:1}
 const gestationStart=midnight(config.startDate),dueDate=midnight(config.dueDate),restrictionDate=midnight(config.restrictionDate)
 describe('Cronômetros',()=>{
+ it('conta somente eventos vencidos não confirmados e avançam diariamente no mesmo horário',()=>{
+  const targetAt='2037-01-20T11:00:00Z',now=Date.parse('2037-01-23T11:00:00Z')
+  expect(isOverdue({targetAt,completed:false},now)).toBe(true)
+  expect(overdueCount([{targetAt,completed:false},{targetAt,completed:true},{targetAt:'2037-01-24T11:00:00Z',completed:false}],now)).toBe(1)
+  expect(nextDailyOccurrence(targetAt,now)).toBe('2037-01-24T11:00:00.000Z')
+  expect(nextDailyOccurrence(targetAt,Date.parse('2037-01-23T10:59:00Z'))).toBe('2037-01-23T11:00:00.000Z')
+ })
+
  it('valida e utiliza novas datas de gestação',()=>{
   const changed=validateGestation({...config,dueDate:'2037-06-30'});expect(gestation(midnight(config.dueDate),changed).remaining).toEqual({weeks:1,days:0});expect(()=>validateGestation({...config,restrictionDate:'2037-07-01'})).toThrow()
  })

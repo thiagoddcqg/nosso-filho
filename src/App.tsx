@@ -1,5 +1,5 @@
 import { useState,useEffect,useRef,lazy,Suspense,type ReactNode,type FormEvent } from 'react'
-import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3, Timer } from 'lucide-react'
+import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3 } from 'lucide-react'
 import type {User} from '@supabase/supabase-js'
 import {auth,db,scopeFor,projectScope,legacyProject,getProfile,loginGoogle,logout as logoutSupabase,type Profile} from './supabase'
 import {createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup,importWriteGroupSize,syncReview,type WriteResult} from './data'
@@ -13,9 +13,10 @@ import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type Ibge
 
 import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,acknowledge,hasReview,overlayReviews,makeReview,migrateLegacyReviews,restoreReviewBackup,quotaError,permissionError,nextQuotaRetry,type Review} from './offline'
 import type {SyncCheckpoint} from './syncCursor'
-import type {GestationConfig} from './timers'
+import type {GestationConfig,SharedTimer} from './timers'
+import {TimerButton} from './TimerButton'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.2.0'
+const VERSION='2.3.0'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -41,6 +42,13 @@ export default function App(){
   const [loading,setLoading]=useState(!!auth),[checking,setChecking]=useState(false)
   const [profileDenied,setProfileDenied]=useState(false)
   const [gestationConfig,setGestationConfig]=useState<GestationConfig|null>(null)
+  const [sharedTimers,setSharedTimers]=useState<SharedTimer[]|null>(null)
+  const [demoTimers,setDemoTimers]=useState<SharedTimer[]>([])
+  const timerEpoch=useRef(0)
+  function updateTimers(list:SharedTimer[]){
+    if(demo)setDemoTimers(list)
+    else if(user&&authId.current===user.id){timerEpoch.current++;setSharedTimers(list)}
+  }
   function saveGestationConfig(g:GestationConfig|null){
     setGestationConfig(old=>g&&old&&old.revision>g.revision?old:g)
     if(user&&g&&identity&&localStorage.getItem(offlineConsent(scopeFor(identity)))==='on'){
@@ -66,7 +74,7 @@ export default function App(){
       }
       if(event==='SIGNED_OUT')localStorage.removeItem(lastAccountKey)
       if(authId.current!==(u?.id??'')){
-        authId.current=u?.id??'';setUser(u);setRole(null);setIdentity('');setGestationConfig(null);setProfileDenied(false);setMemberVerified(false);setQuotaUntil(0);setTimersOpen(false);setChecking(!!u);setError('');setCopied(false)
+        authId.current=u?.id??'';setUser(u);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;setProfileDenied(false);setMemberVerified(false);setQuotaUntil(0);setTimersOpen(false);setChecking(!!u);setError('');setCopied(false)
       }
       setLoading(false)
     })
@@ -87,22 +95,24 @@ export default function App(){
       if(!active||running||!navigator.onLine||document.visibilityState!=='visible'){if(active&&!navigator.onLine)setChecking(false);return}
       running=true
       try{
+        const timersAtStart=timerEpoch.current
         const p=await getProfile()
         if(!active)return
         serverResponded=true
         if(!p){
           const old=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
           if(old?.identity)void clearBase(scopeFor(old.identity)).catch(()=>{})
-          localStorage.removeItem(cache);setRole(null);setIdentity('');setGestationConfig(null);setMemberVerified(false);setProfileDenied(true);setChecking(false);return
+          localStorage.removeItem(cache);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;setMemberVerified(false);setProfileDenied(true);setChecking(false);return
         }
-        if(!p.ready){setRole(null);setIdentity('');setGestationConfig(null);setMemberVerified(false);setProfileDenied(false);setChecking(false);setError('A migração ainda não foi liberada no Supabase. O banco anterior e seus dados locais permanecem intactos.');return}
+        if(!p.ready){setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;setMemberVerified(false);setProfileDenied(false);setChecking(false);setError('A migração ainda não foi liberada no Supabase. O banco anterior e seus dados locais permanecem intactos.');return}
         if(p.role!=='mother'&&p.role!=='father')throw new Error('Perfil inválido.')
         // O novo servidor confirma a identidade histórica antes de acessar a fila antiga.
         const scope=scopeFor(p.identity)
         const imported=await migrateLegacyReviews(scope,legacyProject+':'+p.identity,p.identity,p.role)
         if(!active)return
         if(imported>0)localStorage.setItem(offlineConsent(scope),'on')
-        localStorage.setItem(cache,JSON.stringify({...p,gestation:localStorage.getItem(offlineConsent(scope))==='on'?p.gestation:undefined}));setGestationConfig(old=>p.gestation&&old&&old.revision>p.gestation.revision?old:p.gestation??null);localStorage.setItem(lastAccountKey,JSON.stringify({id:user!.id,email:user!.email}));setIdentity(p.identity);setRole(p.role);setProfileDenied(false);setMemberVerified(true);setChecking(false)
+        if(timersAtStart===timerEpoch.current&&Array.isArray(p.timers))setSharedTimers(p.timers)
+        localStorage.setItem(cache,JSON.stringify({...p,timers:undefined,gestation:localStorage.getItem(offlineConsent(scope))==='on'?p.gestation:undefined}));setGestationConfig(old=>p.gestation&&old&&old.revision>p.gestation.revision?old:p.gestation??null);localStorage.setItem(lastAccountKey,JSON.stringify({id:user!.id,email:user!.email}));setIdentity(p.identity);setRole(p.role);setProfileDenied(false);setMemberVerified(true);setChecking(false)
         setQuotaUntil(Number(localStorage.getItem(quotaKey(p.identity))||0));setError('')
       }catch(e){if(active){setMemberVerified(false);setChecking(false);setError(errText(e))}}
       finally{running=false}
@@ -120,17 +130,17 @@ export default function App(){
   },[identity,quotaUntil])
   useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
   async function login(){if(!auth)return;setBusy(true);setError('');try{await loginGoogle()}catch(e){setError(errText(e))}finally{setBusy(false)}}
-  async function logout(){setManagementOpen(false);setTimersOpen(false);try{if(demo)setDemo(false);else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');setGestationConfig(null);authId.current=''}}catch(e){setError(errText(e))}}
+  async function logout(){setManagementOpen(false);setTimersOpen(false);try{if(demo){setDemo(false);setDemoTimers([])}else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;authId.current=''}}catch(e){setError(errText(e))}}
   async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
   const activeRole=demo?demoRole:role
-  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<button className="icon-btn" title="Cronômetros" aria-label="Cronômetros" onClick={()=>setTimersOpen(true)}><Timer size={20}/></button>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
+  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<TimerButton timers={(demo?demoTimers:sharedTimers)??[]} open={()=>setTimersOpen(true)}/>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
   {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
   {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Supabase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>{quotaUntil>Date.now()?'Limitação temporária do Supabase':profileDenied?'Acesso aguardando autorização':'Aguardando conexão com o Supabase'}</b><p>{quotaUntil>Date.now()?'Não foi possível consultar o perfil e não há uma base offline acessível. A próxima tentativa será '+date(quotaUntil)+'. Não recadastre o usuário.':profileDenied?'Peça ao administrador para vincular seu UUID ao perfil autorizado no Supabase.':'A autorização ainda não pôde ser confirmada. Aguarde a conexão; se a base offline já foi preparada, ela será recuperada.'}</p></div></div><div className="uid"><code>{user.id}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.id);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
-  {timersOpen&&activeRole&&(demo||user)&&<Modal title="Cronômetros" wide close={()=>setTimersOpen(false)}><Suspense fallback={<p role="status">Carregando cronômetros…</p>}><TimerDashboard demo={demo} memberVerified={memberVerified} config={gestationConfig} onGestationChange={saveGestationConfig}/></Suspense></Modal>}
+  {timersOpen&&activeRole&&(demo||user)&&<Modal title="Cronômetros" wide close={()=>setTimersOpen(false)}><Suspense fallback={<p role="status">Carregando cronômetros…</p>}><TimerDashboard demo={demo} memberVerified={memberVerified} config={gestationConfig} onGestationChange={saveGestationConfig} timers={demo?demoTimers:sharedTimers} onTimersChange={updateTimers}/></Suspense></Modal>}
   {cacheOpen&&<CacheSettings uid={identity||undefined} close={()=>setCacheOpen(false)}/>}
   <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Armazenamento offline</button></>}</footer></>
 }
