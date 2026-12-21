@@ -1,5 +1,5 @@
 import { useState,useEffect,useRef,lazy,Suspense,type ReactNode,type FormEvent } from 'react'
-import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3 } from 'lucide-react'
+import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3, Trophy } from 'lucide-react'
 import type {User} from '@supabase/supabase-js'
 import {auth,db,scopeFor,projectScope,legacyProject,getProfile,loginGoogle,logout as logoutSupabase,type Profile} from './supabase'
 import {createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup,importWriteGroupSize,syncReview,type WriteResult} from './data'
@@ -15,8 +15,9 @@ import {loadBase,saveBase,clearBase,loadQueue,enqueue,claim,settle,discard,ackno
 import type {SyncCheckpoint} from './syncCursor'
 import type {GestationConfig,SharedTimer} from './timers'
 import {TimerButton} from './TimerButton'
+import {RankingPanel} from './RankingPanel'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.5.0'
+const VERSION='2.6.0'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -168,7 +169,8 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
   const [pageSize,setPageSize]=useState(()=>validPageSize(localStorage.getItem('nf-page-size'))??defaultPageSize)
-  const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([])
+  const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([]),[rankingOpen,setRankingOpen]=useState(false)
+  const rankingDirty=useRef(false)
   const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;localReview?:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
@@ -348,7 +350,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
     <section className="progress"><div className="progress-main"><small>Triagem inicial{queue.some(r=>r.state==='pending')?' · inclui decisões locais':''}</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Triagem inicial" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
     <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
-    <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions"><button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} title="Exporta somente registros confirmados" onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
+    <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions">{category==='approved'&&!demo&&<button className="primary" onClick={()=>setRankingOpen(true)}><Trophy size={17}/> Ranking do casal</button>}<button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} title="Exporta somente registros confirmados" onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
     <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado ou origem…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>changeQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>changeSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
     {error&&<div className="message error" role="alert"><AlertCircle size={18}/><span>{error}</span><button className="plain" onClick={()=>setError('')} aria-label="Dispensar"><X size={17}/></button></div>}
     {success&&<div className="message success" role="status"><Check size={18}/>{success}</div>}
@@ -368,6 +370,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       <p>Depois de descartar um conflito, reveja o nome e faça uma nova avaliação, se a etapa permitir.</p>
       <button className="secondary full" onClick={()=>setQueueOpen(false)}>Fechar</button>
     </Modal>}
+    {rankingOpen&&<Modal title="Ranking do casal" close={()=>{if(!rankingDirty.current||window.confirm('Descartar a ordem ainda não enviada?')){rankingDirty.current=false;setRankingOpen(false)}}} wide><RankingPanel role={role} memberVerified={memberVerified} pendingReviews={queue.length>0} dirtyRef={rankingDirty}/></Modal>}
     {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady} queue={queue} ownRole={role}/></Modal>}
     {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} detailsOnly={editing!=='new'&&editing.status==='in_analysis'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}

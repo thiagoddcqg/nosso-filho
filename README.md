@@ -1,8 +1,17 @@
-# Nosso Filho 2.5.0 — Supabase
+# Nosso Filho 2.6.0 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.5.0 para a 2.6.0
+
+1. Execute **supabase/upgrade-2.6.0.sql** no SQL Editor do mesmo projeto. É uma atualização reexecutável, que cria a tabela privada do ranking e preserva os dados existentes.
+2. Extraia o ZIP incremental na raiz do repositório. Não é necessário excluir arquivos.
+3. Os dois perfis podem editar significado, origem e observações em **Em análise**, sem mudar o nome ou a situação.
+4. Abra **Aprovados pelo casal → Ranking do casal**. O ranking inclui todos os nomes com aprovação dos dois; organize com as setas e clique em **Enviar proposta**. O outro perfil poderá aprovar ou reordenar e enviar uma nova proposta. Não é possível confirmar a própria proposta.
+5. Uma ordem aprovada fica registrada até nova proposta. Se a lista de nomes aprovados mudar, a confirmação anterior fica desatualizada e é necessária outra proposta. O ranking não altera as avaliações dos nomes nem declara uma escolha definitiva.
+6. Ranking e edição de informações requerem conexão. O ranking consulta a base confirmada, não a fila offline; sincronize as pendências antes de enviar ou confirmar. Atualiza ao abrir, ao clicar em Atualizar e a cada 30 segundos enquanto visível e sem ordem em edição.
 
 ## Atualizar da 2.4.0 para a 2.5.0
 
@@ -56,12 +65,12 @@ Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substi
 - São 187 mensagens originais, uma por dia de 19/12/2026 a 23/06/2027, inclusive. A troca acompanha o calendário de Brasília, inclusive se a página permanecer aberta. Há mais 20 recados que se alternam após a data prevista, sem presumir que o nascimento ocorreu.
 - O cartão é assinado "Com amor, Thiago" e mostra os dias restantes até a data prevista (estimativa, não data definitiva).
 - Conteúdo estático em `src/dailyLove.ts`: funciona offline, sem chamadas extras de API, consultas ao Supabase, tabelas ou alterações de banco. As mensagens do pacote público podem ser lidas no código; a restrição por perfil é visual, não de confidencialidade.
-- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração original; para a primeira instalação dos cronômetros use o SQL privado da 2.2.0, seguido dos upgrades 2.3.0, 2.4.0 e 2.5.0.
+- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração original; para a primeira instalação dos cronômetros use o SQL privado da 2.2.0, seguido dos upgrades 2.3.0, 2.4.0, 2.5.0 e 2.6.0.
 
 ## 1. Criar o destino
 
 1. Abra [Supabase](https://supabase.com/dashboard), crie um projeto no plano Free (ex.: `nosso-filho`). Guarde a senha do banco em local seguro.
-2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo e, depois, **supabase-v2.2.0.sql** (entregue separadamente), **supabase/upgrade-2.3.0.sql**, **supabase/upgrade-2.4.0.sql** e **supabase/upgrade-2.5.0.sql**. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
+2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo e, depois, **supabase-v2.2.0.sql** (entregue separadamente), **supabase/upgrade-2.3.0.sql**, **supabase/upgrade-2.4.0.sql**, **supabase/upgrade-2.5.0.sql** e **supabase/upgrade-2.6.0.sql**. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
 3. No menu Connect ou Settings → API Keys, copie a URL `https://<referência>.supabase.co` e a chave **sb_publishable_...**. Nunca use a chave secret ou service_role no GitHub, na aplicação ou no frontend.
 4. Configure o provedor Google em Authentication → Sign In / Providers. No Google Auth Platform, crie um cliente OAuth Web, configure a origem JavaScript `https://thiagoddcqg.github.io`, e copie o callback exibido pelo provedor Supabase (`https://<referência>.supabase.co/auth/v1/callback`) para as URIs autorizadas. Insira o Client ID e Client Secret apenas na configuração do provedor Google no Supabase. Se o consentimento Google estiver em teste, inclua as duas contas como usuários de teste.
 5. Em Authentication → URL Configuration, defina Site URL e Redirect URLs como `https://thiagoddcqg.github.io/nosso-filho/`. Se usar domínio ou caminho diferente, configure o endereço real exato (preserve a mesma origem para recuperar o IndexedDB).

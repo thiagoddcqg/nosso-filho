@@ -35,13 +35,14 @@ describe('fluxo de escolha',()=>{
     expect(nextStatus('mother','in_analysis','approve')).toBe('mother_approved')
     expect(nextStatus('mother','in_analysis','reject')).toBe('rejected_mother')
     expect(nextStatus('mother','in_analysis','reopen')).toBe('pending')
-    for(const action of ['approve','reopen','defer','edited'] as const)expect(()=>nextStatus('father','in_analysis',action)).toThrow()
+    for(const action of ['approve','reopen','defer'] as const)expect(()=>nextStatus('father','in_analysis',action)).toThrow()
     expect(nextStatus('mother','in_analysis','edited')).toBe('in_analysis')
     expect(nextStatus('father','mother_approved','approve')).toBe('approved')
   })
   it('permite enriquecimento sem mudar a etapa de avaliação',()=>{
     expect(canEditName('mother','in_analysis')).toBe(true)
-    expect(canEditName('father','in_analysis')).toBe(false)
+    expect(canEditName('father','in_analysis')).toBe(true)
+    expect(nextStatus('father','in_analysis','edited')).toBe('in_analysis')
     for(const role of ['mother','father'] as const){
       expect(canEditName(role,'pending')).toBe(true)
       expect(nextStatus(role,'pending','edited')).toBe('pending')

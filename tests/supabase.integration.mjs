@@ -251,5 +251,76 @@ try {
  await role(m);assert.equal((await rpc('nf_mutate',[rafael.id,rafael.revision,'pending','defer'])).state,'committed')
  const rafaelAnalysis=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
  assert.equal((await rpc('nf_mutate',[rafael.id,rafaelAnalysis.revision,'in_analysis','edited',JSON.stringify({name:'Rafael',origin:'Hebraica'})])).state,'committed')
- console.log('PostgreSQL: autorização, unicidade, transições, histórico, idempotência, exclusões, cursor, ingestão, cronômetros, edição em análise e rejeição antecipada OK.')
+ // Atualização 2.6.0: edição pelos dois perfis e proposta de ranking com revisão independente.
+ await db.exec('reset role')
+ const beforeRankingUpgrade=await snapshot()
+ const rankingUpgrade=await fs.readFile(new URL('../supabase/upgrade-2.6.0.sql',import.meta.url),'utf8')
+ await db.exec(rankingUpgrade);await db.exec(rankingUpgrade)
+ assert.deepEqual(await snapshot(),beforeRankingUpgrade)
+ await role(null);await denied(()=>rpc('nf_ranking_get'));await denied(()=>rpc('nf_ranking_propose',['[]',0,'']))
+ await role(o);await denied(()=>rpc('nf_ranking_get'));await denied(()=>rpc('nf_ranking_approve',[0,'']))
+ await role(f);await denied(()=>db.query('select * from public.nf_couple_ranking'));await denied(()=>db.query("update public.nf_couple_ranking set approved_role='father'"));await denied(()=>rpc('nf_ranking_candidates'))
+ const analysisForEdit=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ const fatherEditArgs=[analysisForEdit.id,analysisForEdit.revision,'in_analysis','edited']
+ assert.equal((await rpc('nf_mutate',[...fatherEditArgs,JSON.stringify({name:'Rafaelo',meaning:'Teste'})])).state,'conflict')
+ assert.equal((await rpc('nf_mutate',[...fatherEditArgs,JSON.stringify({name:'Rafael',meaning:'Deus cura',origin:'Hebraica',notes:'Atualizado pelo pai'})])).state,'committed')
+ const fatherEdited=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ assert.equal(fatherEdited.status,'in_analysis')
+ assert.equal(fatherEdited.meaning,'Deus cura');assert.equal(fatherEdited.origin,'Hebraica');assert.equal(fatherEdited.notes,'Atualizado pelo pai')
+ assert.equal(fatherEdited.history.at(-1).role,'father')
+ assert.deepEqual(fatherEdited.history.slice(0,-1),analysisForEdit.history)
+ assert.equal((await rpc('nf_mutate',[fatherEdited.id,fatherEdited.revision,'in_analysis','approve'])).state,'conflict')
+ const startRanking=await rpc('nf_ranking_get')
+ assert.equal(startRanking.revision,0);assert.equal(startRanking.proposedBy,null)
+ assert.deepEqual(startRanking.candidates.map(n=>n.name).sort(),['Abel','Lucas','Érico'].sort())
+ assert.ok(!startRanking.candidates.some(n=>n.id===rafael.id))
+ const ordered=startRanking.candidates.map(n=>n.id).reverse()
+ const propose=(ids,base)=>rpc('nf_ranking_propose',[JSON.stringify(ids),base.revision,base.candidateToken])
+ const approve=base=>rpc('nf_ranking_approve',[base.revision,base.candidateToken])
+ await denied(()=>propose(ordered.slice(1),startRanking))
+ await denied(()=>propose([ordered[0],ordered[0],ordered[1]],startRanking))
+ await denied(()=>propose([ordered[0],ordered[1],rafael.id],startRanking))
+ await denied(()=>propose([...ordered,null],startRanking))
+ await denied(()=>propose(ordered,{...startRanking,candidateToken:'bad'}))
+ const fatherProposed=await propose(ordered,startRanking)
+ assert.equal(fatherProposed.revision,1);assert.deepEqual(fatherProposed.order,ordered)
+ assert.equal(fatherProposed.proposedBy,'father');assert.equal(fatherProposed.approvedBy,null)
+ await denied(()=>approve(fatherProposed))
+ await role(m);assert.deepEqual(await rpc('nf_ranking_get'),fatherProposed)
+ await denied(()=>propose(ordered,startRanking))
+ const confirmedRanking=await approve(fatherProposed)
+ assert.equal(confirmedRanking.approvedBy,'mother');assert.equal(confirmedRanking.proposedBy,'father');assert.equal(confirmedRanking.revision,2)
+ assert.ok(confirmedRanking.approvedAt)
+ await denied(()=>approve(fatherProposed));await denied(()=>approve(confirmedRanking))
+ // A confirmação não altera a avaliação individual e o SQL pode ser reexecutado.
+ await db.exec('reset role');await db.exec(rankingUpgrade)
+ await role(f);assert.deepEqual(await rpc('nf_ranking_get'),confirmedRanking)
+ // A mãe pode propor nova ordem; somente o pai pode confirmá-la.
+ await role(m)
+ const motherProposed=await propose([...ordered].reverse(),confirmedRanking)
+ assert.equal(motherProposed.proposedBy,'mother');assert.equal(motherProposed.approvedBy,null)
+ await denied(()=>approve(motherProposed))
+ await role(f);const fatherConfirmed=await approve(motherProposed);assert.equal(fatherConfirmed.approvedBy,'father')
+ // Um novo nome aprovado invalida a confirmação; a aprovação de ranking antigo é recusada.
+ await role(m);assert.equal((await rpc('nf_mutate',[fatherEdited.id,fatherEdited.revision,'in_analysis','approve'])).state,'committed')
+ const motherRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ await role(f);assert.equal((await rpc('nf_mutate',[motherRafael.id,motherRafael.revision,'mother_approved','approve'])).state,'committed')
+ const staleRanking=await rpc('nf_ranking_get')
+ assert.equal(staleRanking.stale,true);assert.equal(staleRanking.candidates.length,4);assert.equal(staleRanking.revision,fatherConfirmed.revision)
+ assert.notEqual(staleRanking.candidateToken,fatherConfirmed.candidateToken)
+ await denied(()=>approve(fatherConfirmed));await denied(()=>propose(ordered,staleRanking))
+ const revised=await propose([...ordered,rafael.id],staleRanking)
+ assert.equal(revised.stale,false);assert.equal(revised.approvedBy,null)
+ await role(m);const revisedConfirmed=await approve(revised);assert.equal(revisedConfirmed.approvedBy,'mother')
+ // Reabrir e voltar ao mesmo conjunto também invalida o ranking anterior.
+ const approvedRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ assert.equal((await rpc('nf_mutate',[approvedRafael.id,approvedRafael.revision,'approved','reopen'])).state,'committed')
+ const reopenedRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ assert.equal((await rpc('nf_mutate',[reopenedRafael.id,reopenedRafael.revision,'pending','approve'])).state,'committed')
+ const firstRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ await role(f);assert.equal((await rpc('nf_mutate',[firstRafael.id,firstRafael.revision,'mother_approved','approve'])).state,'committed')
+ const sameCandidates=(await rpc('nf_ranking_get'))
+ assert.equal(sameCandidates.stale,true);assert.equal(sameCandidates.candidates.length,4)
+ assert.notEqual(sameCandidates.candidateToken,revisedConfirmed.candidateToken)
+ console.log('PostgreSQL: autorização, avaliações, sincronização, cronômetros, edição de ambos e ranking com aprovação bilateral OK.')
 }finally{await db.close()}

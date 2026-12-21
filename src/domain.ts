@@ -57,7 +57,7 @@ export function initialReviewResolved(status: Status) {
   return status !== 'pending' && status !== 'in_analysis'
 }
 export function canEditName(role: Role, status: Status) {
-  return status === 'pending' || (role === 'mother' && status === 'in_analysis')
+  return (role === 'mother' || role === 'father') && (status === 'pending' || status === 'in_analysis')
 }
 export function nextStatus(role: Role, from: Status, action: Action): Status {
   if (action === 'edited' && canEditName(role,from)) return from

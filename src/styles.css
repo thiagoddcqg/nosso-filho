@@ -137,3 +137,28 @@
 /* Edição de dados complementares durante a análise da mãe. */
 .name-actions .name-enrich{font-size:12px;min-height:35px;padding:6px 10px;border-radius:9px;gap:6px;white-space:nowrap}
 .name-form input[readonly]{background:var(--surface2);color:var(--muted);cursor:default}
+
+/* Ranking compartilhado dos nomes aprovados. */
+.couple-ranking{display:grid;gap:15px}
+.ranking-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ranking-toolbar p{margin:0;flex:1;min-width:170px}
+.ranking-status{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--surface2)}
+.ranking-status>svg{flex-shrink:0;color:var(--amber)}
+.ranking-status strong,.ranking-status small{display:block}
+.ranking-status small{margin-top:5px;line-height:1.5}
+.ranking-status.ranking-approved{border-color:var(--accent)}
+.ranking-status.ranking-approved>svg{color:var(--accent)}
+.ranking-notice{display:flex;align-items:center;gap:7px;color:var(--amber);margin:0;font-size:13px}
+.ranking-notice svg{flex-shrink:0}
+.ranking-list{display:grid;gap:8px;list-style:none;padding:0;margin:0}
+.ranking-list li{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.ranking-position{font-variant-numeric:tabular-nums;min-width:35px;font-size:17px;font-weight:800;color:var(--muted)}
+.ranking-list li:first-child .ranking-position{color:var(--accent)}
+.ranking-list li>strong{flex:1;overflow-wrap:anywhere}
+.ranking-move{display:flex;gap:6px;flex-shrink:0}
+.ranking-move .icon-btn{width:40px;height:40px}
+.ranking-actions{justify-content:flex-end}
+@media(max-width:480px){.ranking-list li{gap:8px;padding:9px}.ranking-move{gap:3px}.ranking-move .icon-btn{width:38px}.ranking-actions button{flex:1}}
+.list-actions{flex-wrap:wrap}
+.list-actions .primary{min-height:38px;padding:8px 12px;font-size:12px}
+@media(max-width:480px){.list-actions .primary{font-size:11px;padding:6px 9px}}
