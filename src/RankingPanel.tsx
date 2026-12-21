@@ -2,13 +2,14 @@ import {useCallback,useEffect,useRef,useState,type RefObject} from 'react'
 import {ArrowUp,ArrowDown,Check,RefreshCw,Trophy,Send,AlertCircle} from 'lucide-react'
 import {roleLabel,type Role,type NameRecord} from './domain'
 import {NameDetails} from './NameDetails'
+import {RankMark} from './RankMark'
 import {rpc} from './supabase'
 import {rankingOrder,moveRank,sameOrder,canConfirmRanking,canProposeRanking,type RankingSnapshot} from './ranking'
 
 const timestamp=(at:number)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(at)
 const message=(e:unknown)=>String((e as {code?:string})?.code)==='PGRST202'?'Execute a atualização SQL da versão 2.6.0 no Supabase.':e instanceof Error?e.message:'Não foi possível acessar o ranking.'
 
-export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names}:{role:Role;memberVerified:boolean;pendingReviews:boolean;dirtyRef:RefObject<boolean>;names:NameRecord[]}){
+export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names,onSnapshot}:{role:Role;memberVerified:boolean;pendingReviews:boolean;dirtyRef:RefObject<boolean>;names:NameRecord[];onSnapshot:(value:RankingSnapshot)=>void}){
   const [snapshot,setSnapshot]=useState<RankingSnapshot|null>(null)
   const [draft,setDraft]=useState<string[]|null>(null)
   const [online,setOnline]=useState(()=>navigator.onLine)
@@ -26,10 +27,10 @@ export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names}
     running.current=true;setBusy(true);setError('')
     try{
       const current=await rpc<RankingSnapshot>('nf_ranking_get')
-      if(active.current){setSnapshot(current);setDraft(null)}
+      if(active.current){setSnapshot(current);onSnapshot(current);setDraft(null)}
     }catch(e){if(active.current)setError(message(e))}
     finally{running.current=false;if(active.current)setBusy(false)}
-  },[connected])
+  },[connected,onSnapshot])
   useEffect(()=>{if(connected&&draft===null)void refresh()},[connected,refresh,draft])
   // Uma consulta leve enquanto a visão está aberta; não sobrescreve uma ordem em edição.
   useEffect(()=>{
@@ -53,7 +54,7 @@ export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names}
     try{
       const args={p_expected_revision:snapshot.revision,p_candidate_token:snapshot.candidateToken}
       const result=await rpc<RankingSnapshot>(approve?'nf_ranking_approve':'nf_ranking_propose',approve?args:{...args,p_order:order})
-      if(active.current){setSnapshot(result);setDraft(null);setSuccess(approve?'Ranking aprovado pelo casal.':'Proposta enviada. Aguarde a confirmação do outro perfil.')}
+      if(active.current){setSnapshot(result);onSnapshot(result);setDraft(null);setSuccess(approve?'Ranking aprovado pelo casal.':'Proposta enviada. Aguarde a confirmação do outro perfil.')}
     }catch(e){if(active.current)setError(message(e))}
     finally{running.current=false;if(active.current)setBusy(false)}
   }
@@ -80,7 +81,7 @@ export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names}
         <ol className="ranking-list">
           {order.map((id,index)=>{
             const name=candidateNames.get(id)??''
-            return <li key={id}><span className="ranking-position" aria-label={index+1+'º lugar'}>{index+1}º</span><strong>{name}</strong><div className="ranking-move">
+            return <li key={id}><RankMark position={index+1} provisional={!snapshot.approvedBy||snapshot.stale||dirty} compact/><strong>{name}</strong><div className="ranking-move">
               <button className="icon-btn" disabled={!writable||index===0} aria-label={'Subir '+name} title="Subir" onClick={()=>{setSuccess('');setDraft(moveRank(order,index,index-1))}}><ArrowUp size={19}/></button>
               <button className="icon-btn" disabled={!writable||index===order.length-1} aria-label={'Descer '+name} title="Descer" onClick={()=>{setSuccess('');setDraft(moveRank(order,index,index+1))}}><ArrowDown size={19}/></button>
             </div><div className="ranking-details"><NameDetails fields={confirmedDetails.get(id)??null}/></div></li>

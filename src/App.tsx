@@ -1,7 +1,7 @@
 import { useState,useEffect,useRef,lazy,Suspense,type ReactNode,type FormEvent } from 'react'
 import { Heart, HeartHandshake, Baby, Plus, Search, Check, CheckCheck, X, Clock, Hourglass, List, Moon, Sun, LogOut, RotateCcw, Pencil, Trash2, History, Download, ShieldCheck, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, AlertCircle, Smartphone, ArrowDownUp, Upload, BarChart3, Trophy } from 'lucide-react'
 import type {User} from '@supabase/supabase-js'
-import {auth,db,scopeFor,projectScope,legacyProject,getProfile,loginGoogle,logout as logoutSupabase,type Profile} from './supabase'
+import {auth,db,scopeFor,projectScope,legacyProject,getProfile,rpc,loginGoogle,logout as logoutSupabase,type Profile} from './supabase'
 import {createName,mutateName,deleteName,watchNames,watchIbgeIngestion,completeIbgeBatch,importNamesGroup,importWriteGroupSize,syncReview,type WriteResult} from './data'
 import { fieldAdditions,canDelete,canEditName,canReview,canApprove,canReject,canDefer,canReopen,initialReviewResolved,defaultCategory,defaultPageSize,validPageSize,maxPageSize,paginate,applyNameUpdates,categories,eventLabels,filterNames,inCategory,nextStatus,nameKey,roleLabel,statuses,validate,type Action,type Category,type NameFields,type NameRecord,type Role,type Sort } from './domain'
 
@@ -17,8 +17,10 @@ import type {GestationConfig,SharedTimer} from './timers'
 import {TimerButton} from './TimerButton'
 import {RankingPanel} from './RankingPanel'
 import {NameDetails} from './NameDetails'
+import {RankMark} from './RankMark'
+import {rankingPreview,sortByRanking,rankTier,type RankingSnapshot} from './ranking'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.6.1'
+const VERSION='2.6.2'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -172,6 +174,11 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   const [pageSize,setPageSize]=useState(()=>validPageSize(localStorage.getItem('nf-page-size'))??defaultPageSize)
   const [editing,setEditing]=useState<NameRecord|'new'|null>(null),[expanded,setExpanded]=useState<string[]>([]),[rankingOpen,setRankingOpen]=useState(false)
   const rankingDirty=useRef(false)
+  const [approvedSort,setApprovedSort]=useState<Sort|'ranking'>('ranking')
+  const [rankSnapshot,setRankSnapshot]=useState<RankingSnapshot|null>(null)
+  const [rankError,setRankError]=useState('')
+  const [rankLoading,setRankLoading]=useState(false)
+  const [rankingRetry,setRankingRetry]=useState(0)
   const [confirm,setConfirm]=useState<{title:string;description:string;label:string;danger:boolean;localReview?:boolean;run:()=>Promise<void>}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
   const [surname,setSurname]=useState(()=>localStorage.getItem('nf-surname')||''),[surnameDraft,setSurnameDraft]=useState(''),[surnameOpen,setSurnameOpen]=useState(false)
@@ -271,13 +278,46 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   const reviewBlocked=(!offlineEnabled&&(!dataReady||!memberVerified))||(!baseAvailable&&!dataReady)||legacy||busy
   const displayNames=overlayReviews(names,queue)
   const queued=new Map(queue.map(r=>[r.nameId,r]))
-  const visible=filterNames(displayNames,query,category,sort)
+  const canLoadRanking=category==='approved'&&!demo&&dataReady&&memberVerified&&!paused
+  // Só consulta na categoria de aprovados. A janela de edição tem sua própria
+  // atualização e entrega o resultado à lista, evitando duas consultas em paralelo.
+  useEffect(()=>{
+    if(!canLoadRanking||rankingOpen)return
+    let active=true,running=false
+    async function refresh(){
+      if(!active||running||!navigator.onLine||document.visibilityState!=='visible')return
+      running=true;setRankLoading(true)
+      try{
+        const current=await rpc<RankingSnapshot>('nf_ranking_get')
+        if(active&&navigator.onLine){setRankSnapshot(current);setRankError('')}
+      }catch(e){
+        if(active){setRankSnapshot(null);setRankError(String((e as {code?:string})?.code)==='PGRST202'?'Execute a atualização SQL 2.6.0 para acessar o ranking.':errText(e))}
+      }finally{running=false;if(active)setRankLoading(false)}
+    }
+    const wake=()=>void refresh()
+    const offline=()=>{if(active){setRankSnapshot(null);setRankLoading(false)}}
+    window.addEventListener('online',wake);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',wake)
+    const timer=window.setInterval(wake,30000)
+    void refresh()
+    return()=>{active=false;clearInterval(timer);window.removeEventListener('online',wake);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',wake)}
+  },[canLoadRanking,rankingOpen,rankingRetry])
+  const currentSort=category==='approved'?approvedSort:sort
+  const preview=rankingPreview(canLoadRanking?rankSnapshot:null,displayNames.filter(n=>n.status==='approved').map(n=>n.id))
+  const filtered=filterNames(displayNames,query,category,currentSort==='ranking'?'az':currentSort)
+  const visible=currentSort==='ranking'?sortByRanking(filtered,preview.positions):filtered
   const paged=paginate(visible,page,pageSize)
-  useEffect(()=>{setCategory(defaultCategory(role));setPage(1)},[role])
+  useEffect(()=>{setCategory(defaultCategory(role));setApprovedSort('ranking');setPage(1)},[role])
   useEffect(()=>{setPage(p=>p===paged.page?p:paged.page)},[paged.page])
-  function chooseCategory(c:Category){setCategory(c);setPage(1)}
+  function chooseCategory(c:Category){
+    if(c==='approved'&&category!=='approved'){setApprovedSort('ranking');setRankSnapshot(null);setRankError('');setRankLoading(false)}
+    setCategory(c);setPage(1)
+  }
   function changeQuery(q:string){setQuery(q);setPage(1)}
-  function changeSort(s:Sort){setSort(s);setPage(1)}
+  function changeSort(s:Sort|'ranking'){
+    if(category==='approved')setApprovedSort(s)
+    else if(s!=='ranking')setSort(s)
+    setPage(1)
+  }
   function changePageSize(n:number){
     setPageSize(n);setPage(1)
     localStorage.setItem('nf-page-size',String(n))
@@ -352,11 +392,16 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     <section className="progress"><div className="progress-main"><small>Triagem inicial{queue.some(r=>r.state==='pending')?' · inclui decisões locais':''}</small><strong>{reviewed} <span>de {names.length} nomes</span></strong><div className="track" role="progressbar" aria-label="Triagem inicial" aria-valuenow={reviewed} aria-valuemin={0} aria-valuemax={Math.max(names.length,1)}><div style={{width:names.length?reviewed/names.length*100+'%':'0%'}}/></div></div><div className="metric"><span className="metric-icon"><Clock size={23}/></span><div><b>{myTurn} {myTurn===1?'nome':'nomes'}</b><small>Aguardando sua avaliação</small></div></div><div className="metric"><span className="metric-icon"><CheckCheck size={23}/></span><div><b>{count('approved')} {count('approved')===1?'nome':'nomes'}</b><small>Aprovados pelo casal</small></div></div></section>
     <nav className="categories" aria-label="Filtrar nomes">{categories.map(c=>{const Icon=icons[c.id];return <button key={c.id} className={'category '+c.id+(category===c.id?' active':'')} aria-pressed={category===c.id} onClick={()=>chooseCategory(c.id)}><div className="cat-top"><span className="cat-icon"><Icon size={20}/></span><strong>{count(c.id)}</strong></div><b>{c.label}</b><small>{c.detail}</small></button>})}</nav>
     <section className="list-section"><div className="list-head"><div><h2>{categories.find(c=>c.id===category)?.label}</h2><p>{visible.length} {visible.length===1?'nome':'nomes'}</p></div><div className="list-actions">{category==='approved'&&!demo&&<button className="primary" onClick={()=>setRankingOpen(true)}><Trophy size={17}/> Ranking do casal</button>}<button className="secondary" onClick={()=>{setSurnameDraft(surname);setSurnameOpen(true)}}><Pencil size={16}/> Sobrenomes</button><button className="secondary" disabled={!names.length} title="Exporta somente registros confirmados" onClick={exportCSV}><Download size={16}/> Exportar</button></div></div>
-    <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado, origem ou observações…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>changeQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={sort} aria-label="Ordenar nomes" onChange={e=>changeSort(e.target.value as Sort)}><option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
+    <div className="toolbar"><div className="search"><Search size={19}/><input aria-label="Buscar nomes" placeholder="Buscar nome, significado, origem ou observações…" value={query} onChange={e=>changeQuery(e.target.value)}/>{query&&<button className="plain" aria-label="Limpar busca" onClick={()=>changeQuery('')}><X size={18}/></button>}</div><div className="sort"><ArrowDownUp size={17}/><select value={currentSort} aria-label="Ordenar nomes" onChange={e=>changeSort(e.target.value as Sort|'ranking')} >{category==='approved'&&<option value="ranking">Ranking do casal</option>}<option value="az">Nome A–Z</option><option value="za">Nome Z–A</option><option value="recent">Mais recentes</option><option value="oldest">Mais antigos</option></select></div></div>
+    {category==='approved'&&!demo&&count('approved')>0&&<div className={'rank-list-notice '+(preview.kind==='confirmed'?'rank-list-confirmed':'')} role="status">
+      <Trophy size={17} aria-hidden="true"/>
+      <span>{preview.kind==='confirmed'?'Ranking aprovado pelo casal.':preview.kind==='proposed'?'Ordem proposta por '+roleLabel(rankSnapshot!.proposedBy!)+', aguardando confirmação do outro perfil.':preview.kind==='stale'?'Ranking desatualizado. Revise a ordem no Ranking do casal.':preview.kind==='none'?'Nenhum ranking proposto. Organize os nomes no Ranking do casal.':!canLoadRanking?'Conecte-se para consultar o ranking.':rankError|| (rankLoading?'Carregando ranking…':'Aguardando consulta do ranking.')}{currentSort==='ranking'&&preview.positions.size===0&&' Exibição em ordem alfabética.'}</span>
+      {canLoadRanking&&preview.kind==='unavailable'&&rankError&&<button className="secondary" disabled={rankLoading} onClick={()=>setRankingRetry(n=>n+1)}>Tentar novamente</button>}
+    </div>}
     {error&&<div className="message error" role="alert"><AlertCircle size={18}/><span>{error}</span><button className="plain" onClick={()=>setError('')} aria-label="Dispensar"><X size={17}/></button></div>}
     {success&&<div className="message success" role="status"><Check size={18}/>{success}</div>}
     {!loading&&<div className="pagination-toolbar"><PageSizeControl size={pageSize} onChange={changePageSize}/><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={setPage}/></div>}
-    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{paged.items.map(n=><article className="name-card" key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><h3>{n.name}</h3>{surname&&<p>{n.name} {surname}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><NameDetails fields={n} researchName={['pending','in_analysis','mother_approved'].includes(n.status)?n.name:undefined}/>{queued.has(n.id)&&<div className={"local-status "+(queued.get(n.id)?.state==="conflict"?"local-conflict":"")}><Hourglass size={16}/> {queued.get(n.id)?.state==="conflict"?"Conflito · revisar na fila":queued.get(n.id)?.state==="committed"?"Sincronizado · aguardando lista":"Salvo offline neste aparelho · pendente de sincronização"}</div>}<div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='in_analysis'?'Aguardando decisão':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canDefer(role,n.status)&&<button className="defer" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'defer')}><Hourglass size={17}/> Em análise</button>}<NameReviewActions role={role} status={n.status} disabled={reviewBlocked||queued.has(n.id)} onReview={action=>change(n,action)}/>{canEditName(role,n.status)&&<button className={n.status==='in_analysis'?'secondary name-enrich':'icon-btn small'} aria-label={(n.status==='in_analysis'?'Editar dados de ':'Editar ')+n.name} title={n.status==='in_analysis'?'Editar significado, origem e observações':'Editar'} disabled={blocked||queued.has(n.id)} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/>{n.status==='in_analysis'&&'Editar dados'}</button>}{canReopen(role,n.status)&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked||queued.has(n.id)} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
+    {loading?<div className="empty"><Clock size={27}/><h3>Carregando nomes…</h3></div>:!visible.length?<div className="empty"><div className="empty-icon"><Heart size={32} strokeWidth={1.5}/></div><h3>{query?'Nenhum nome encontrado':category==='all'?'A lista começa aqui':'Nenhum nome nesta etapa'}</h3><p>{query?'Tente outro termo.':category==='all'?'Cadastre o primeiro nome para vocês avaliarem juntos.':'Os nomes aparecerão aqui conforme as avaliações acontecerem.'}</p>{!query&&category==='all'&&<button className="primary" disabled={blocked} onClick={newName}><Plus size={19}/> Cadastrar primeiro nome</button>}</div>:<div className="names">{paged.items.map(n=><article className="name-card" data-rank-tier={category==='approved'?rankTier(preview.positions.get(n.id)??0):undefined} key={n.id}><div className="name-main"><span className="initial">{n.name.charAt(0).toUpperCase()}</span><div className="name-title"><div className="rank-name-heading"><h3>{n.name}</h3>{category==='approved'&&preview.positions.has(n.id)&&<RankMark position={preview.positions.get(n.id)!} provisional={preview.kind==='proposed'}/>}</div>{surname&&<p>{n.name} {surname}</p>}</div><span className={'status '+n.status}>{statuses[n.status]}</span></div><NameDetails fields={n} researchName={['pending','in_analysis','mother_approved'].includes(n.status)?n.name:undefined}/>{queued.has(n.id)&&<div className={"local-status "+(queued.get(n.id)?.state==="conflict"?"local-conflict":"")}><Hourglass size={16}/> {queued.get(n.id)?.state==="conflict"?"Conflito · revisar na fila":queued.get(n.id)?.state==="committed"?"Sincronizado · aguardando lista":"Salvo offline neste aparelho · pendente de sincronização"}</div>}<div className="name-bottom"><small>{n.status==='pending'?'Primeira etapa':n.status==='in_analysis'?'Aguardando decisão':n.status==='mother_approved'?'Etapa final':n.status==='approved'?'Escolha em comum':'Avaliação encerrada'}</small><div className="name-actions">{canDefer(role,n.status)&&<button className="defer" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'defer')}><Hourglass size={17}/> Em análise</button>}<NameReviewActions role={role} status={n.status} disabled={reviewBlocked||queued.has(n.id)} onReview={action=>change(n,action)}/>{canEditName(role,n.status)&&<button className={n.status==='in_analysis'?'secondary name-enrich':'icon-btn small'} aria-label={(n.status==='in_analysis'?'Editar dados de ':'Editar ')+n.name} title={n.status==='in_analysis'?'Editar significado, origem e observações':'Editar'} disabled={blocked||queued.has(n.id)} onClick={()=>{setError('');setEditing(n)}}><Pencil size={17}/>{n.status==='in_analysis'&&'Editar dados'}</button>}{canReopen(role,n.status)&&<button className="icon-btn small" aria-label={'Reavaliar '+n.name} title="Reavaliar" disabled={reviewBlocked||queued.has(n.id)} onClick={()=>change(n,'reopen')}><RotateCcw size={17}/></button>}{canDelete(n.status)&&<button className="icon-btn small" aria-label={'Excluir '+n.name} title="Excluir" disabled={blocked||queued.has(n.id)} onClick={()=>remove(n)}><Trash2 size={17}/></button>}<button className="icon-btn small" title="Histórico" aria-label={'Histórico de '+n.name} aria-expanded={expanded.includes(n.id)} onClick={()=>setExpanded(old=>old.includes(n.id)?old.filter(x=>x!==n.id):[...old,n.id])}>{expanded.includes(n.id)?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button></div></div>
     {expanded.includes(n.id)&&<div className="history"><h4><History size={16}/> Histórico</h4>{[...n.history].reverse().map((e,i)=><div className="history-event" key={i}><span className="dot"/><div><strong>{roleLabel(e.role)} · {eventLabels[e.action]}</strong><small>{date(e.performedAt??e.at)}{e.performedAt&&<span> · Sincronizado {date(e.at)}</span>}</small></div><span>{statuses[e.to]}</span></div>)}</div>}</article>)}</div>}
     {!loading&&paged.pages>1&&<div className="pagination-bottom"><PageNavigation page={paged.page} pages={paged.pages} start={paged.start} end={paged.end} total={visible.length} onChange={p=>{setPage(p);document.querySelector('.list-section')?.scrollIntoView({block:'start'})}}/></div>}
     </section>
@@ -371,7 +416,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       <p>Depois de descartar um conflito, reveja o nome e faça uma nova avaliação, se a etapa permitir.</p>
       <button className="secondary full" onClick={()=>setQueueOpen(false)}>Fechar</button>
     </Modal>}
-    {rankingOpen&&<Modal title="Ranking do casal" close={()=>{if(!rankingDirty.current||window.confirm('Descartar a ordem ainda não enviada?')){rankingDirty.current=false;setRankingOpen(false)}}} wide><RankingPanel role={role} memberVerified={memberVerified} pendingReviews={queue.length>0} dirtyRef={rankingDirty} names={names}/></Modal>}
+    {rankingOpen&&<Modal title="Ranking do casal" close={()=>{if(!rankingDirty.current||window.confirm('Descartar a ordem ainda não enviada?')){rankingDirty.current=false;setRankingOpen(false)}}} wide><RankingPanel role={role} memberVerified={memberVerified} pendingReviews={queue.length>0} dirtyRef={rankingDirty} names={names} onSnapshot={setRankSnapshot}/></Modal>}
     {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady} queue={queue} ownRole={role}/></Modal>}
     {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} detailsOnly={editing!=='new'&&editing.status==='in_analysis'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}

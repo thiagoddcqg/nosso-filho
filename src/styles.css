@@ -152,8 +152,6 @@
 .ranking-notice svg{flex-shrink:0}
 .ranking-list{display:grid;gap:8px;list-style:none;padding:0;margin:0}
 .ranking-list li{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
-.ranking-position{font-variant-numeric:tabular-nums;min-width:35px;font-size:17px;font-weight:800;color:var(--muted)}
-.ranking-list li:first-child .ranking-position{color:var(--accent)}
 .ranking-list li>strong{flex:1;overflow-wrap:anywhere}
 .ranking-move{display:flex;gap:6px;flex-shrink:0}
 .ranking-move .icon-btn{width:40px;height:40px}
@@ -182,3 +180,25 @@
   .name-detail-notes{grid-column:1/-1}
 }
 @media(max-width:355px){.name-details-grid{grid-template-columns:1fr;gap:10px}.name-detail-notes{grid-column:auto}}
+
+/* Classificação compartilhada: cores semânticas e posição textual, inclusive em tela estreita. */
+.rank-mark{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;border:1px solid var(--line);border-radius:10px;background:var(--surface2);color:var(--muted);font-size:12px;font-weight:750;padding:5px 9px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rank-mark svg{flex-shrink:0}
+.rank-gold{--rank-color:#f2c76e;--rank-bg:#3c3222;--rank-border:#806335}
+.rank-silver{--rank-color:#d0dbe7;--rank-bg:#303b46;--rank-border:#647887}
+.rank-bronze{--rank-color:#e7b18e;--rank-bg:#3c2e28;--rank-border:#855e49}
+:root[data-theme=light] .rank-gold{--rank-color:#765208;--rank-bg:#fff4da;--rank-border:#c7a152}
+:root[data-theme=light] .rank-silver{--rank-color:#455b70;--rank-bg:#e9f0f7;--rank-border:#98a9bc}
+:root[data-theme=light] .rank-bronze{--rank-color:#874e2c;--rank-bg:#fcece2;--rank-border:#be9478}
+.rank-mark:is(.rank-gold,.rank-silver,.rank-bronze){background:var(--rank-bg);color:var(--rank-color);border-color:var(--rank-border)}
+.rank-mark.rank-compact{font-size:14px;min-width:48px;padding:6px 8px}
+.rank-name-heading{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.name-card[data-rank-tier=gold]{border-inline-start:3px solid #c8a34e}
+.name-card[data-rank-tier=silver]{border-inline-start:3px solid #9aaebf}
+.name-card[data-rank-tier=bronze]{border-inline-start:3px solid #c68a60}
+.rank-list-notice{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.45}
+.rank-list-notice>svg{flex-shrink:0;color:var(--amber)}
+.rank-list-notice>span{flex:1;min-width:0}
+.rank-list-notice.rank-list-confirmed>svg{color:var(--green)}
+.rank-list-notice .secondary{min-height:32px;font-size:12px;padding:5px 9px}
+@media(max-width:480px){.rank-mark{padding:4px 7px}.rank-mark.rank-compact{min-width:42px;padding:5px 6px}.rank-name-heading{gap:5px 8px}}

@@ -1,8 +1,16 @@
-# Nosso Filho 2.6.1 — Supabase
+# Nosso Filho 2.6.2 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.6.1 para a 2.6.2
+
+1. Extraia o ZIP incremental no repositório já atualizado para 2.6.1. Não há SQL novo nem arquivos a excluir (o SQL 2.6.0 deve estar aplicado).
+2. A categoria **Aprovados pelo casal** abre ordenada pelo ranking compartilhado. As outras categorias preservam sua ordenação normal. É possível selecionar a ordem alfabética ou por data; as posições exibidas continuam sendo as do ranking original, mesmo ao pesquisar ou paginar.
+3. Os três primeiros têm troféus e cores de ouro, prata e bronze; as demais posições são numeradas. Os destaques também aparecem na janela de edição da ordem.
+4. Antes da confirmação, a lista identifica a ordem como proposta. Sem proposta válida, com lista desatualizada ou sem acesso ao ranking, a ordem padrão usa A–Z sem atribuir posições. Nenhuma aprovação é automática.
+5. O ranking é consultado ao entrar na categoria, ao voltar à janela do navegador ou à conexão e a cada 30 segundos enquanto visível. A janela de edição comunica os resultados à lista. Nenhuma consulta adicional é feita nas demais categorias.
 
 ## Atualizar da 2.6.0 para a 2.6.1
 

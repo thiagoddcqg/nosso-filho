@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest'
-import {rankingOrder,moveRank,canConfirmRanking,canProposeRanking,type RankingSnapshot} from '../src/ranking'
+import {rankingOrder,moveRank,canConfirmRanking,canProposeRanking,rankingPreview,sortByRanking,rankTier,type RankingSnapshot} from '../src/ranking'
+import {paginate} from '../src/domain'
 const empty:RankingSnapshot={revision:0,candidates:[{id:'v',name:'Victor'},{id:'m',name:'Miguel'},{id:'j',name:'João'}],candidateToken:'token',order:[],proposedBy:null,proposedAt:null,approvedBy:null,approvedAt:null,stale:false}
 const proposed:RankingSnapshot={...empty,revision:1,order:['m','j','v'],proposedBy:'father',proposedAt:1}
 describe('ranking dos nomes aprovados',()=>{
@@ -28,5 +29,40 @@ describe('ranking dos nomes aprovados',()=>{
     expect(canConfirmRanking(stale,'mother',rankingOrder(stale))).toBe(false)
     expect(canProposeRanking({...proposed,stale:true},proposed.order)).toBe(true)
     expect(canProposeRanking({...proposed,candidates:[]},[])).toBe(false)
+  })
+})
+
+describe('ordenação principal pelo ranking compartilhado',()=>{
+  const ids=empty.candidates.map(n=>n.id)
+  const confirmed={...proposed,approvedBy:'mother' as const,approvedAt:2}
+  it('ordena pela proposta antes da confirmação e marca o estado separadamente',()=>{
+    const preview=rankingPreview(proposed,ids)
+    expect(preview.kind).toBe('proposed')
+    expect(sortByRanking([...empty.candidates].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')),preview.positions).map(n=>n.id)).toEqual(['m','j','v'])
+    expect(preview.positions.get('m')).toBe(1)
+  })
+  it('preserva as posições globais mesmo depois de filtrar ou paginar a lista',()=>{
+    const preview=rankingPreview(confirmed,ids)
+    expect(preview.kind).toBe('confirmed')
+    const filtered=sortByRanking(empty.candidates.filter(n=>n.id!=='m'),preview.positions)
+    expect(filtered.map(n=>[n.id,preview.positions.get(n.id)])).toEqual([['j',2],['v',3]])
+    expect(paginate(filtered,2,1).items[0].id).toBe('v')
+    expect(rankTier(preview.positions.get('v')!)).toBe('bronze')
+  })
+  it('mantém a ordem original sem proposta, acesso ou quando a lista mudou',()=>{
+    const alphabetical=[{id:'j'},{id:'m'},{id:'v'}]
+    for(const snapshot of [null,empty,{...confirmed,stale:true},{...confirmed,order:['j','j','v']}]){
+      const preview=rankingPreview(snapshot,ids)
+      expect(preview.positions.size).toBe(0)
+      expect(sortByRanking(alphabetical,preview.positions)).toEqual(alphabetical)
+    }
+    expect(rankingPreview(confirmed,['j','v','r']).kind).toBe('stale')
+    expect(rankingPreview(confirmed,['j','v']).positions.size).toBe(0)
+    expect(rankingPreview(confirmed,['j','v','m','r']).positions.size).toBe(0)
+    expect(rankingPreview(null,ids).kind).toBe('unavailable')
+    expect(rankingPreview(empty,ids).kind).toBe('none')
+  })
+  it('diferencia visualmente apenas as três primeiras posições',()=>{
+    expect([1,2,3,4,0].map(rankTier)).toEqual(['gold','silver','bronze',undefined,undefined])
   })
 })
