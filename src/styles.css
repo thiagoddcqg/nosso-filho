@@ -202,3 +202,33 @@
 .rank-list-notice.rank-list-confirmed>svg{color:var(--green)}
 .rank-list-notice .secondary{min-height:32px;font-size:12px;padding:5px 9px}
 @media(max-width:480px){.rank-mark{padding:4px 7px}.rank-mark.rank-compact{min-width:42px;padding:5px 6px}.rank-name-heading{gap:5px 8px}}
+
+/* Recados anteriores: mesmo tom dos recados diários, controles adaptados ao celular. */
+.top-actions .love-history-nav{color:var(--pink)}
+.love-history{display:grid;gap:13px;min-width:0}
+.love-history .love-history-intro{margin:0;font-size:13px;line-height:1.5}
+.love-history-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);gap:10px;align-items:end}
+.love-history-controls label{min-width:0}
+.love-history-controls input,.love-history-controls select{width:100%;min-width:0;min-height:42px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;font-size:14px;padding:9px 10px;margin:7px 0 0}
+.love-history-controls input[type=date]{appearance:auto}
+.love-history-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;scroll-margin-block-start:12px}
+.love-history-summary small{font-size:12px}
+.love-history-summary .secondary{min-height:32px;padding:5px 10px;font-size:12px}
+.love-history-list{display:grid;gap:11px;list-style:none;margin:0;padding:0}
+.love-history-list li{display:grid;gap:9px;background:var(--surface2);border:1px solid var(--line);border-inline-start:3px solid var(--pink);border-radius:13px;padding:15px 17px;min-width:0}
+.love-history-date{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:var(--muted);font-size:12px;font-weight:700}
+.love-history-date svg{color:var(--pink);flex:none}
+.love-history-today{border-radius:20px;background:var(--surface);color:var(--pink);padding:4px 8px;font-size:11px}
+.love-history-list .love-history-message{color:var(--text);font-size:15px;line-height:1.65;margin:0;overflow-wrap:anywhere}
+.love-history .love-history-empty{padding:28px 16px;min-height:0;color:var(--pink)}
+.love-history .love-history-empty p,.love-history .form-error{margin:0}
+.love-history-page{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.love-history-page .secondary{min-height:36px;padding:6px 10px;font-size:12px;gap:4px}
+@media(max-width:600px){
+  .love-history-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .love-history-sort{grid-column:1/-1}
+  .love-history-list li{padding:12px}
+  .love-history-list .love-history-message{font-size:14px}
+  .love-history-page{gap:5px}
+}
+@media(max-width:350px){.love-history-controls{grid-template-columns:minmax(0,1fr)}}

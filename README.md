@@ -1,8 +1,16 @@
-# Nosso Filho 2.6.3 — Supabase
+# Nosso Filho 2.6.4 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.6.3 para a 2.6.4
+
+1. Extraia o ZIP incremental na raiz do repositório já atualizado para 2.6.3. Não há SQL novo nem arquivos a excluir.
+2. No perfil Mãe, o ícone de mensagem com coração no topo abre o **Histórico de mensagens**, separado da tela principal de nomes. O recado diário continua como estava.
+3. Exibe os textos originais disponibilizados desde 19/12/2026 até o dia atual (horário de Brasília), inclusive os dias sem abertura do aplicativo. Não são registros de leitura; mensagens futuras não aparecem no histórico.
+4. Ordenação padrão: mais recentes primeiro, com opção de ordem inversa. Filtre por data inicial, data final ou ambas (inclusive); pesquisar uma única data usa a mesma data nos dois campos. A lista é paginada em 20 mensagens.
+5. O histórico é calculado localmente com as mensagens já incluídas no aplicativo, sem consulta ao Supabase; funciona também no modo offline autorizado. Depois da data prevista, usa a sequência de recados já existente.
 
 ## Atualizar da 2.6.2 para a 2.6.3
 

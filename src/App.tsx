@@ -8,6 +8,7 @@ import { fieldAdditions,canDelete,canEditName,editDetailsOnly,canReview,canAppro
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 import {ActivityDashboard} from './ActivityDashboard'
 import {DailyLoveNote} from './DailyLoveNote'
+import {LoveHistory,LoveHistoryButton,canShowLoveHistory} from './LoveHistory'
 
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
@@ -20,7 +21,7 @@ import {NameDetails} from './NameDetails'
 import {RankMark} from './RankMark'
 import {rankingPreview,sortByRanking,rankTier,type RankingSnapshot} from './ranking'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.6.3'
+const VERSION='2.6.4'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -63,7 +64,7 @@ export default function App(){
   function pauseQuota(uid:string){const until=nextQuotaRetry();localStorage.setItem(quotaKey(uid),String(until));setQuotaUntil(until);setMemberVerified(false)}
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false)
   const [demo,setDemo]=useState(false),[demoRole,setDemoRole]=useState<Role>('mother')
-  const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false),[cacheOpen,setCacheOpen]=useState(false),[managementOpen,setManagementOpen]=useState(false),[timersOpen,setTimersOpen]=useState(false)
+  const [install,setInstall]=useState<InstallEvent|null>(null),[installHelp,setInstallHelp]=useState(false),[cacheOpen,setCacheOpen]=useState(false),[managementOpen,setManagementOpen]=useState(false),[timersOpen,setTimersOpen]=useState(false),[loveHistoryOpen,setLoveHistoryOpen]=useState(false)
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nf-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#101c22':'#f4f6f2')},[theme])
   useEffect(()=>{
     if(!auth)return
@@ -78,7 +79,7 @@ export default function App(){
       }
       if(event==='SIGNED_OUT')localStorage.removeItem(lastAccountKey)
       if(authId.current!==(u?.id??'')){
-        authId.current=u?.id??'';setUser(u);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;setProfileDenied(false);setMemberVerified(false);setQuotaUntil(0);setTimersOpen(false);setChecking(!!u);setError('');setCopied(false)
+        authId.current=u?.id??'';setUser(u);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;setProfileDenied(false);setMemberVerified(false);setQuotaUntil(0);setTimersOpen(false);setLoveHistoryOpen(false);setChecking(!!u);setError('');setCopied(false)
       }
       setLoading(false)
     })
@@ -134,10 +135,12 @@ export default function App(){
   },[identity,quotaUntil])
   useEffect(()=>{const f=(e:Event)=>{e.preventDefault();setInstall(e as InstallEvent)};window.addEventListener('beforeinstallprompt',f);return()=>window.removeEventListener('beforeinstallprompt',f)},[])
   async function login(){if(!auth)return;setBusy(true);setError('');try{await loginGoogle()}catch(e){setError(errText(e))}finally{setBusy(false)}}
-  async function logout(){setManagementOpen(false);setTimersOpen(false);try{if(demo){setDemo(false);setDemoTimers([])}else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;authId.current=''}}catch(e){setError(errText(e))}}
+  async function logout(){setManagementOpen(false);setTimersOpen(false);setLoveHistoryOpen(false);try{if(demo){setDemo(false);setDemoTimers([])}else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;authId.current=''}}catch(e){setError(errText(e))}}
   async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
   const activeRole=demo?demoRole:role
-  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<TimerButton timers={(demo?demoTimers:sharedTimers)??[]} open={()=>setTimersOpen(true)}/>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
+  const showLoveHistory=!!user&&canShowLoveHistory(activeRole,demo)
+  useEffect(()=>{if(!showLoveHistory)setLoveHistoryOpen(false)},[showLoveHistory])
+  return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<TimerButton timers={(demo?demoTimers:sharedTimers)??[]} open={()=>setTimersOpen(true)}/>}{showLoveHistory&&<LoveHistoryButton role={activeRole} demo={demo} open={()=>setLoveHistoryOpen(true)}/>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
   {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
@@ -145,6 +148,7 @@ export default function App(){
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
   {timersOpen&&activeRole&&(demo||user)&&<Modal title="Cronômetros" wide close={()=>setTimersOpen(false)}><Suspense fallback={<p role="status">Carregando cronômetros…</p>}><TimerDashboard demo={demo} memberVerified={memberVerified} config={gestationConfig} onGestationChange={saveGestationConfig} timers={demo?demoTimers:sharedTimers} onTimersChange={updateTimers}/></Suspense></Modal>}
+  {loveHistoryOpen&&showLoveHistory&&<Modal title="Histórico de mensagens" wide close={()=>setLoveHistoryOpen(false)}><LoveHistory role={activeRole} demo={demo}/></Modal>}
   {cacheOpen&&<CacheSettings uid={identity||undefined} close={()=>setCacheOpen(false)}/>}
   <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Armazenamento offline</button></>}</footer></>
 }

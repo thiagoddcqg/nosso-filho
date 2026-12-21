@@ -236,6 +236,38 @@ export function brasiliaDate(now:Date){
 }
 export function dailyLoveNote(now=new Date(),expectedDate:string=expectedBirth){
   const date=brasiliaDate(now),day=dayNumber(date),index=day-first,due=dayNumber(expectedDate)
-  const message=index>=0&&index<dailyLoveMessages.length?dailyLoveMessages[index]:beyondLoveMessages[((index-dailyLoveMessages.length)%beyondLoveMessages.length+beyondLoveMessages.length)%beyondLoveMessages.length]
-  return {date,message,daysRemaining:Math.max(0,due-day),pastDue:day>due}
+  return {date,message:messageAtIndex(index),daysRemaining:Math.max(0,due-day),pastDue:day>due}
+}
+
+// Mesmo calendário e texto usados tanto pelo recado atual quanto pelo histórico.
+function messageAtIndex(index:number):string{
+  return index>=0&&index<dailyLoveMessages.length?dailyLoveMessages[index]:beyondLoveMessages[((index-dailyLoveMessages.length)%beyondLoveMessages.length+beyondLoveMessages.length)%beyondLoveMessages.length]
+}
+export type LoveHistorySort='newest'|'oldest'
+export type LoveHistoryEntry={date:string;message:string}
+export type LoveHistoryOptions={today?:string;from?:string;to?:string;sort?:LoveHistorySort;page?:number}
+export const loveHistoryPageSize=20
+function validDay(iso:string):number|null{
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(iso))return null
+  const day=dayNumber(iso)
+  return Number.isInteger(day)&&new Date(day*dayMs).toISOString().slice(0,10)===iso?day:null
+}
+
+// A lista representa a disponibilidade por dia, não um registro de abertura/leitura.
+// A paginação calcula apenas o intervalo pedido (também após a data prevista).
+export function loveHistoryPage({today=brasiliaDate(new Date()),from='',to='',sort='newest',page=1}:LoveHistoryOptions={}){
+  const todayDay=validDay(today),fromDay=from?validDay(from):first,toDay=to?validDay(to):todayDay
+  const empty={items:[] as LoveHistoryEntry[],total:0,page:1,pages:1,start:0,end:0}
+  if(todayDay===null||fromDay===null||toDay===null)return {...empty,invalid:true}
+  if(from&&to&&fromDay>toDay)return {...empty,invalid:true}
+  const low=Math.max(first,fromDay),high=Math.min(todayDay,toDay)
+  if(high<low)return {...empty,invalid:false}
+  const total=high-low+1,pages=Math.ceil(total/loveHistoryPageSize)
+  const current=Math.max(1,Math.min(pages,Number.isFinite(page)?Math.trunc(page):1))
+  const offset=(current-1)*loveHistoryPageSize,length=Math.min(loveHistoryPageSize,total-offset)
+  const items=Array.from({length},(_,i)=>{
+    const d=sort==='oldest'?low+offset+i:high-offset-i
+    return {date:new Date(d*dayMs).toISOString().slice(0,10),message:messageAtIndex(d-first)}
+  })
+  return {items,total,page:current,pages,start:offset+1,end:offset+length,invalid:false}
 }
