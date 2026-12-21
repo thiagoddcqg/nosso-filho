@@ -162,3 +162,23 @@
 .list-actions{flex-wrap:wrap}
 .list-actions .primary{min-height:38px;padding:8px 12px;font-size:12px}
 @media(max-width:480px){.list-actions .primary{font-size:11px;padding:6px 9px}}
+
+/* Dados complementares visíveis antes da tomada de decisão. */
+.name-details{margin-top:13px}
+.name-details-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,1.5fr);gap:9px 16px;margin:0;padding:12px 13px;background:var(--surface2);border:1px solid var(--line);border-radius:10px}
+.name-detail-field{min-width:0}
+.name-detail-field dt{font-size:11px;font-weight:700;color:var(--muted);margin:0 0 4px}
+.name-detail-field dd{margin:0;color:var(--text);font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.name-detail-field dd.name-detail-empty{color:var(--muted);font-style:italic}
+.name-research{display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:var(--accent);font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.name-research svg{flex-shrink:0}
+.name-details-unavailable{color:var(--muted);font-size:12px;margin:0}
+.ranking-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px}
+.ranking-details{grid-column:1/-1;min-width:0}
+.ranking-details .name-details{margin:0}
+.ranking-details .name-details-grid{padding:10px}
+@media(max-width:620px){
+  .name-details-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:10px 12px;padding:11px}
+  .name-detail-notes{grid-column:1/-1}
+}
+@media(max-width:355px){.name-details-grid{grid-template-columns:1fr;gap:10px}.name-detail-notes{grid-column:auto}}

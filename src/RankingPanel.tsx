@@ -1,13 +1,14 @@
 import {useCallback,useEffect,useRef,useState,type RefObject} from 'react'
 import {ArrowUp,ArrowDown,Check,RefreshCw,Trophy,Send,AlertCircle} from 'lucide-react'
-import {roleLabel,type Role} from './domain'
+import {roleLabel,type Role,type NameRecord} from './domain'
+import {NameDetails} from './NameDetails'
 import {rpc} from './supabase'
 import {rankingOrder,moveRank,sameOrder,canConfirmRanking,canProposeRanking,type RankingSnapshot} from './ranking'
 
 const timestamp=(at:number)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(at)
 const message=(e:unknown)=>String((e as {code?:string})?.code)==='PGRST202'?'Execute a atualização SQL da versão 2.6.0 no Supabase.':e instanceof Error?e.message:'Não foi possível acessar o ranking.'
 
-export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef}:{role:Role;memberVerified:boolean;pendingReviews:boolean;dirtyRef:RefObject<boolean>}){
+export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names}:{role:Role;memberVerified:boolean;pendingReviews:boolean;dirtyRef:RefObject<boolean>;names:NameRecord[]}){
   const [snapshot,setSnapshot]=useState<RankingSnapshot|null>(null)
   const [draft,setDraft]=useState<string[]|null>(null)
   const [online,setOnline]=useState(()=>navigator.onLine)
@@ -38,6 +39,7 @@ export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef}:{role
   },[connected,draft,refresh])
   const order=snapshot?(draft??rankingOrder(snapshot)):[]
   const candidateNames=new Map(snapshot?.candidates.map(n=>[n.id,n.name])??[])
+  const confirmedDetails=new Map(names.filter(n=>n.status==='approved').map(n=>[n.id,n]))
   const dirty=!!snapshot&&draft!==null&&!sameOrder(draft,rankingOrder(snapshot))
   useEffect(()=>{dirtyRef.current=dirty;return()=>{dirtyRef.current=false}},[dirty,dirtyRef])
   const writable=connected&&!pendingReviews&&!busy&&!error&&snapshot!==null
@@ -81,7 +83,7 @@ export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef}:{role
             return <li key={id}><span className="ranking-position" aria-label={index+1+'º lugar'}>{index+1}º</span><strong>{name}</strong><div className="ranking-move">
               <button className="icon-btn" disabled={!writable||index===0} aria-label={'Subir '+name} title="Subir" onClick={()=>{setSuccess('');setDraft(moveRank(order,index,index-1))}}><ArrowUp size={19}/></button>
               <button className="icon-btn" disabled={!writable||index===order.length-1} aria-label={'Descer '+name} title="Descer" onClick={()=>{setSuccess('');setDraft(moveRank(order,index,index+1))}}><ArrowDown size={19}/></button>
-            </div></li>
+            </div><div className="ranking-details"><NameDetails fields={confirmedDetails.get(id)??null}/></div></li>
           })}
         </ol>
         <div className="ranking-toolbar ranking-actions">
