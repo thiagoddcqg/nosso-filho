@@ -34,3 +34,20 @@ it('mostra o painel offline, as pendências locais e os conflitos com gráficos 
   expect(html).toContain('activity-segment pending')
   expect(html).toContain('value="mother" selected=""')
 })
+
+it('exibe somente os totais de favoritas, incluindo escolhas antigas sem data',()=>{
+  const now=Date.now()
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
+  const html=renderToStaticMarkup(createElement(ActivityDashboard,{names:[],ready:true,ownRole:'father',loveSummary:{total:5,undated:2,days:[{day,count:3}],asOf:now}}))
+  expect(html).toContain('Mensagens favoritadas pela mãe')
+  expect(html).toContain('Total de favoritas</small><strong>5</strong>')
+  expect(html).toContain('Favoritadas no dia</small><strong>3</strong>')
+  expect(html).toContain('Favoritadas no período</small><strong>3</strong>')
+  expect(html).toContain('2 favoritas sem data de registro')
+  expect(html).toContain('Atualizado em')
+})
+it('não confunde ausência de dados com zero favoritas',()=>{
+  const html=renderToStaticMarkup(createElement(ActivityDashboard,{names:[],ready:false,ownRole:'father',loveSummary:null}))
+  expect(html).toContain('Dados ainda indisponíveis')
+  expect(html).not.toContain('Total de favoritas</small><strong>0</strong>')
+})

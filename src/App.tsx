@@ -8,6 +8,8 @@ import { fieldAdditions,canDelete,canEditName,editDetailsOnly,canReview,canAppro
 import {planImport,readImportFile,parseTextList,type ImportPlan} from './importNames'
 import {ActivityDashboard} from './ActivityDashboard'
 import {DailyLoveNote} from './DailyLoveNote'
+import {brasiliaDate} from './dailyLove'
+import type {LoveSummary} from './loveSummary'
 import {LoveHistory,LoveHistoryButton,canShowLoveHistory} from './LoveHistory'
 import type {LoveFavorites} from './LoveFavoriteButton'
 import {claimLove,confirmLove,releaseLove,enqueueLove,loadLoveLocal,updateLoveConfirmed,overlayLoveFavorites,clearLoveLocal,isReleasedLoveDate} from './loveOffline'
@@ -24,7 +26,7 @@ import {NameDetails} from './NameDetails'
 import {RankMark} from './RankMark'
 import {rankingPreview,sortByRanking,rankTier,type RankingSnapshot} from './ranking'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.6.6'
+const VERSION='2.6.7'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -54,6 +56,7 @@ export default function App(){
   const [demoTimers,setDemoTimers]=useState<SharedTimer[]>([])
   const timerEpoch=useRef(0)
   const [loveDates,setLoveDates]=useState<string[]|null>(null)
+  const [loveSummary,setLoveSummary]=useState<LoveSummary|null>(null)
   const [loveBusy,setLoveBusy]=useState(false),[loveError,setLoveError]=useState('')
   const loveEpoch=useRef(0),loveWrite=useRef<symbol|null>(null)
   const [loveSaving,setLoveSaving]=useState(false),[loveSyncing,setLoveSyncing]=useState(false),[loveWake,setLoveWake]=useState(0)
@@ -69,7 +72,7 @@ export default function App(){
     window.addEventListener('online',refresh);window.addEventListener('offline',refresh)
     return()=>{window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh)}
   },[])
-  function resetLoveFavorites(){loveEpoch.current++;loveWrite.current=null;loveSavingRef.current=false;loveRetryAt.current=0;setLoveDates(null);setLoveBusy(false);setLoveSaving(false);setLoveSyncing(false);setLoveError('')}
+  function resetLoveFavorites(){loveEpoch.current++;loveWrite.current=null;loveSavingRef.current=false;loveRetryAt.current=0;setLoveDates(null);setLoveSummary(null);setLoveBusy(false);setLoveSaving(false);setLoveSyncing(false);setLoveError('')}
   async function toggleLoveFavorite(messageDate:string,favorite:boolean){
     if(!user||role!=='mother'||!isReleasedLoveDate(messageDate))return
     if(loveConsent){
@@ -90,7 +93,7 @@ export default function App(){
     const id=user.id,operation=Symbol()
     loveWrite.current=operation;loveEpoch.current++;setLoveBusy(true);setLoveError('')
     try{
-      const dates=await rpc<string[]>('nf_love_favorite_set',{p_date:messageDate,p_favorite:favorite})
+      const dates=await rpc<string[]>('nf_love_favorite_record',{p_date:messageDate,p_favorite:favorite,p_favorited_on:brasiliaDate(new Date())})
       if(authId.current!==id||loveWrite.current!==operation)return
       if(!Array.isArray(dates))throw new Error('Resposta inválida.')
       setLoveDates(dates)
@@ -117,6 +120,9 @@ export default function App(){
   }
   function loveOfflineActivated(){
     setLoveWake(n=>n+1)
+    if(user&&role&&loveSummary){
+      try{const key=profileCache(user.id),p=JSON.parse(localStorage.getItem(key)||'null') as Profile|null;if(p?.role===role&&p.identity===identity)localStorage.setItem(key,JSON.stringify({...p,loveSummary}))}catch{}
+    }
     if(user&&role==='mother'&&loveDates){
       try{
         const key=profileCache(user.id),p=JSON.parse(localStorage.getItem(key)||'null') as Profile|null
@@ -157,7 +163,7 @@ export default function App(){
       const p=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
       if(p&&p.ready&&(p.role==='mother'||p.role==='father')){
         const base=await loadBase(scopeFor(p.identity))
-        if(active&&!serverResponded&&base?.role===p.role){setIdentity(p.identity);setRole(p.role);setGestationConfig(p.gestation??null);if(p.role==='mother'&&localStorage.getItem(offlineConsent(scopeFor(p.identity)))==='on'&&Array.isArray(p.loveFavorites))setLoveDates(p.loveFavorites);setChecking(false)}
+        if(active&&!serverResponded&&base?.role===p.role){setIdentity(p.identity);setRole(p.role);setGestationConfig(p.gestation??null);if(localStorage.getItem(offlineConsent(scopeFor(p.identity)))==='on')setLoveSummary(p.loveSummary??null);if(p.role==='mother'&&localStorage.getItem(offlineConsent(scopeFor(p.identity)))==='on'&&Array.isArray(p.loveFavorites))setLoveDates(p.loveFavorites);setChecking(false)}
       }
     }catch{/* Sem base autorizada neste aparelho. */}})()
     async function verify(){
@@ -209,7 +215,8 @@ export default function App(){
             try{cachedFavorites=(JSON.parse(localStorage.getItem(cache)||'null') as Profile|null)?.loveFavorites}catch{}
           }
         }else{resetLoveFavorites()}
-        localStorage.setItem(cache,JSON.stringify({...p,timers:undefined,gestation:consent?p.gestation:undefined,loveFavorites:consent?cachedFavorites:undefined}));setGestationConfig(old=>p.gestation&&old&&old.revision>p.gestation.revision?old:p.gestation??null);localStorage.setItem(lastAccountKey,JSON.stringify({id:user!.id,email:user!.email}));setIdentity(p.identity);setRole(p.role);setProfileDenied(false);setMemberVerified(true);setChecking(false)
+        setLoveSummary(p.loveSummary??null)
+        localStorage.setItem(cache,JSON.stringify({...p,timers:undefined,gestation:consent?p.gestation:undefined,loveFavorites:consent?cachedFavorites:undefined,loveSummary:consent?p.loveSummary:undefined}));setGestationConfig(old=>p.gestation&&old&&old.revision>p.gestation.revision?old:p.gestation??null);localStorage.setItem(lastAccountKey,JSON.stringify({id:user!.id,email:user!.email}));setIdentity(p.identity);setRole(p.role);setProfileDenied(false);setMemberVerified(true);setChecking(false)
         setQuotaUntil(Number(localStorage.getItem(quotaKey(p.identity))||0));setError('')
       }catch(e){if(active){setMemberVerified(false);setChecking(false);setError(errText(e))}}
       finally{running=false}
@@ -252,7 +259,7 @@ export default function App(){
         setLoveSyncing(true)
         const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),30000)
         let confirmed:string[]
-        try{confirmed=await rpc<string[]>('nf_love_favorite_set',{p_date:entry.date,p_favorite:entry.favorite},controller.signal)}
+        try{confirmed=await rpc<string[]>('nf_love_favorite_record',{p_date:entry.date,p_favorite:entry.favorite,p_favorited_on:entry.favoritedOn??null},controller.signal)}
         finally{clearTimeout(timeout)}
         if(!Array.isArray(confirmed))throw new Error('Resposta inválida.')
         const next=await confirmLove(key,owner,entry.id,confirmed)
@@ -291,7 +298,7 @@ export default function App(){
   useEffect(()=>{if(!showLoveHistory)setLoveHistoryOpen(false)},[showLoveHistory])
   return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<TimerButton timers={(demo?demoTimers:sharedTimers)??[]} open={()=>setTimersOpen(true)}/>}{showLoveHistory&&<LoveHistoryButton role={activeRole} demo={demo} open={()=>setLoveHistoryOpen(true)}/>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
-  {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate} loveFavorites={loveFavorites} onOfflineActivated={loveOfflineActivated}/>:
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate} loveFavorites={loveFavorites} loveSummary={demo?undefined:loveSummary} onOfflineActivated={loveOfflineActivated}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
   {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>O acesso ainda não foi configurado.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>{quotaUntil>Date.now()?'Conexão temporariamente limitada':profileDenied?'Acesso aguardando autorização':'Aguardando conexão'}</b><p>{quotaUntil>Date.now()?'Não foi possível consultar o perfil e não há uma base offline acessível. A próxima tentativa será '+date(quotaUntil)+'. Não recadastre o usuário.':profileDenied?'Envie o código abaixo ao administrador para liberar seu acesso.':'A autorização ainda não pôde ser confirmada. Aguarde a conexão; se a base offline já foi preparada, ela será recuperada.'}</p></div></div><div className="uid"><code>{user.id}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.id);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
@@ -321,7 +328,7 @@ function CacheSettings({close,uid,loveScope}:{close:()=>void;uid?:string;loveSco
     <div className="modal-actions"><button className="secondary" disabled={busy||!uid} onClick={()=>void clear()}>Limpar cache atual</button><button className="secondary" disabled={busy} onClick={close}>Fechar</button></div>
   </Modal>
 }
-function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement,dueDate,loveFavorites,onOfflineActivated}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void;dueDate?:string;loveFavorites?:LoveFavorites;onOfflineActivated:()=>void}){
+function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement,dueDate,loveFavorites,loveSummary,onOfflineActivated}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void;dueDate?:string;loveFavorites?:LoveFavorites;loveSummary?:LoveSummary|null;onOfflineActivated:()=>void}){
   const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState<'text'|'ibge'|false>(false)
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
@@ -571,7 +578,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
       <button className="secondary full" onClick={()=>setQueueOpen(false)}>Fechar</button>
     </Modal>}
     {rankingOpen&&<Modal title="Ranking do casal" close={()=>{if(!rankingDirty.current||window.confirm('Descartar a ordem ainda não enviada?')){rankingDirty.current=false;setRankingOpen(false)}}} wide><RankingPanel role={role} memberVerified={memberVerified} pendingReviews={queue.length>0} dirtyRef={rankingDirty} names={names} onSnapshot={setRankSnapshot}/></Modal>}
-    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady} queue={queue} ownRole={role}/></Modal>}
+    {managementOpen&&<Modal title="Gestão de atividades" close={closeManagement} wide><ActivityDashboard names={names} ready={dataReady} queue={queue} ownRole={role} loveSummary={loveSummary}/></Modal>}
     {importOpen&&<ImportModal initialMode={importOpen} existing={names} write={importGroup} dataReady={dataReady} uid={uid} role={role} demo={demo} close={()=>setImportOpen(false)}/>}
     {editing&&<NameForm key={editing==='new'?'new':editing.id} initial={editing==='new'?blank:editing} isNew={editing==='new'} detailsOnly={editing!=='new'&&editDetailsOnly(editing.status)} preservesRanking={editing!=='new'&&editing.status==='approved'} busy={busy} error={error} save={save} close={()=>{if(!busy){setEditing(null);setError('')}}}/>}
     {confirm&&<Modal title={confirm.title} close={()=>{if(!busy)setConfirm(null)}}><p>{confirm.description}</p>{error&&<p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>Cancelar</button><button className={confirm.danger?'danger-btn':'primary'} disabled={busy} onClick={async()=>{if(await execute(confirm.run,confirm.localReview?'Avaliação salva offline neste aparelho · aguardando sincronização.':'Operação concluída.'))setConfirm(null)}}>{busy?'Salvando…':confirm.label}</button></div></Modal>}

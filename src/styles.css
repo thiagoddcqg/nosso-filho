@@ -248,3 +248,5 @@
 .love-pending-dot{position:absolute;right:5px;bottom:5px;width:9px;height:9px;border:1px solid var(--surface);border-radius:50%;background:var(--amber)}
 .love-favorite-status{display:flex;align-items:center;gap:5px;color:var(--amber);font-size:12px;line-height:1.45}
 .love-favorite-status svg{flex:none}
+
+.love-summary h3{display:flex;align-items:center;gap:8px;font-size:17px}.love-summary h3 svg{color:var(--accent);flex-shrink:0}.love-summary .love-bar{background:var(--accent)}.love-summary .activity-plot{padding-top:20px}.love-summary .activity-bars{flex-shrink:0}.love-summary .management-metric strong{font-variant-numeric:tabular-nums}

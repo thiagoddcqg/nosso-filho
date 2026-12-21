@@ -2,6 +2,8 @@ import {useMemo,useState} from 'react'
 import {activityDay,activityMetrics,summarizeActivity,type ActivityMetric,type ActivityRole} from './activity'
 import type {NameRecord,Role} from './domain'
 import type {Review} from './offline'
+import {Heart} from 'lucide-react'
+import {summarizeLovePeriod,type LoveSummary} from './loveSummary'
 const fmt=(n:number)=>n.toLocaleString('pt-BR')
 const shortDay=(day:string)=>day.slice(8,10)+'/'+day.slice(5,7)
 type Point={day:string;confirmed:number;pending:number}
@@ -29,7 +31,30 @@ function ActivityChart({points,label}:{points:Point[];label:string}){
     <div className="activity-chart-total"><div><small>Total no período</small><div className="activity-breakdown"><span className="confirmed">{fmt(confirmed)} confirmados</span><span className="pending">{fmt(pending)} pendentes</span></div></div><strong>{fmt(confirmed+pending)}</strong></div>
   </div>
 }
-export function ActivityDashboard({names,ready,queue=[],ownRole='all'}:{names:NameRecord[];ready:boolean;queue?:Review[];ownRole?:Role|'all'}){
+function LoveSummaryPanel({summary,end,days}:{summary:LoveSummary|null;end:string;days:number}){
+  if(!summary)return <section className="management-section love-summary"><h3><Heart size={18}/> Mensagens favoritadas pela mãe</h3><p>Dados ainda indisponíveis. Conecte-se para atualizar.</p></section>
+  const {rows,selected,period}=summarizeLovePeriod(summary,end,days)
+  const max=Math.max(1,...rows.map(row=>row.count))
+  const updated=new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(summary.asOf)
+  return <section className="management-section love-summary">
+    <div className="management-heading"><h3><Heart size={18}/> Mensagens favoritadas pela mãe</h3><small>Atualizado em {updated}</small></div>
+    <div className="management-grid">
+      <div className="management-metric"><small>Total de favoritas</small><strong>{fmt(summary.total)}</strong></div>
+      <div className="management-metric"><small>Favoritadas no dia</small><strong>{fmt(selected)}</strong></div>
+      <div className="management-metric"><small>Favoritadas no período</small><strong>{fmt(period)}</strong></div>
+    </div>
+    <div className="activity-chart" role="group" aria-label="Favoritas por dia em que foram marcadas">
+      <div className="activity-plot"><span className="activity-axis">{fmt(max)}</span><div className="activity-bars" style={{gridTemplateColumns:'repeat('+rows.length+',minmax(30px,1fr))',minWidth:rows.length*35}}>
+      {rows.map(({day,count})=><div className="activity-column" key={day} role="img" title={shortDay(day)+'/'+day.slice(0,4)+': '+fmt(count)+' favoritas'} aria-label={shortDay(day)+'/'+day.slice(0,4)+': '+fmt(count)+' favoritas'}>
+        <div className="activity-bar-track"><div className="activity-bar love-bar" style={{height:(count/max*100)+'%'}}>{count>0&&<b>{fmt(count)}</b>}</div></div><small>{shortDay(day)}</small>
+      </div>)}
+      </div></div>
+    </div>
+    {summary.undated>0&&<p className="management-note">{fmt(summary.undated)} {summary.undated===1?'favorita sem data de registro, incluída no total':'favoritas sem data de registro, incluídas no total'}.</p>}
+    <p className="management-note">Conta as mensagens que continuam favoritas, pela data em que foram marcadas. As escolhas offline só entram após sincronizar. O filtro de perfil se aplica apenas às atividades de nomes.</p>
+  </section>
+}
+export function ActivityDashboard({names,ready,queue=[],ownRole='all',loveSummary}:{names:NameRecord[];ready:boolean;queue?:Review[];ownRole?:Role|'all';loveSummary?:LoveSummary|null}){
   const today=activityDay(Date.now())
   const [end,setEnd]=useState(today),[days,setDays]=useState(7),[role,setRole]=useState<ActivityRole>(ownRole)
   const [metric,setMetric]=useState<ActivityMetric>('analyzed'),[field,setField]=useState<ActivityMetric>('optional')
@@ -48,6 +73,7 @@ export function ActivityDashboard({names,ready,queue=[],ownRole='all'}:{names:Na
       <label>Histórico<select value={days} onChange={e=>setDays(Number(e.target.value))}><option value={7}>Últimos 7 dias</option><option value={30}>Últimos 30 dias</option><option value={90}>Últimos 90 dias</option></select></label>
       <label>Perfil<select value={role} onChange={e=>setRole(e.target.value as ActivityRole)}><option value="all">Casal</option><option value="mother">Mãe</option><option value="father">Pai</option></select></label>
     </div>
+    {loveSummary!==undefined&&<LoveSummaryPanel summary={loveSummary} end={end} days={days}/>}
     <div className="management-heading"><h3>Decisões do dia</h3><small>{shortDay(end)}/{end.slice(0,4)} · Horário de Brasília</small></div>
     <div className="management-sync-summary" aria-live="polite">
       <div className="confirmed"><small>Sincronizadas</small><strong>{fmt(selected?.confirmedReviews??0)}</strong></div>

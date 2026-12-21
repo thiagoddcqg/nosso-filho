@@ -2,7 +2,7 @@ import {brasiliaDate,loveStart} from './dailyLove'
 import {transact} from './offline'
 
 // Compartilha o IndexedDB existente, sem migração nem alteração da fila de nomes.
-export type LoveChange={id:string;date:string;favorite:boolean}
+export type LoveChange={id:string;date:string;favorite:boolean;favoritedOn?:string}
 type Lease={entry:LoveChange;owner:string;until:number}
 export type LoveLocal={version:number;serverRevision:number;confirmed:string[]|null;pending:LoveChange[];lease?:Lease}
 export const emptyLoveLocal=():LoveLocal=>({version:0,serverRevision:0,confirmed:null,pending:[]})
@@ -51,7 +51,7 @@ export function enqueueLove(scope:string,date:string,favorite:boolean,id:string=
   return changeLocal(scope,s=>{
     if(s.confirmed===null)throw new Error('Prepare as favoritas com internet antes de usar o modo offline.')
     // Preserva apenas a intenção mais recente por mensagem, inclusive durante um envio.
-    const pending=[...s.pending.filter(e=>e.date!==date),{id,date,favorite}]
+    const pending=[...s.pending.filter(e=>e.date!==date),{id,date,favorite,favoritedOn:today}]
     return {state:{...s,pending},result:s=>s}
   })
 }

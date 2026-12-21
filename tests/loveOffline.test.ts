@@ -16,6 +16,7 @@ describe('Favoritas offline',()=>{
     await enqueueLove(key,day,true,'d',day)
     const restored=await loadLoveLocal(key)
     expect(restored.pending.map(e=>e.id)).toEqual(['b','d'])
+    expect(restored.pending.map(e=>e.favoritedOn)).toEqual([day,day])
     expect(overlayLoveFavorites(restored.confirmed,restored.pending)).toEqual([day])
     expect(await loadQueue(key)).toEqual([])
     expect((await loadLoveLocal(key+'-other-user')).pending).toEqual([])

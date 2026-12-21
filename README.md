@@ -1,8 +1,16 @@
-# Nosso Filho 2.6.6 — Supabase
+# Nosso Filho 2.6.7 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.6.6 para a 2.6.7
+
+1. Execute **supabase/upgrade-2.6.7.sql** no SQL Editor do mesmo projeto, depois do SQL 2.6.5. A atualização preserva nomes, avaliações, ranking e favoritas existentes; pode ser executada novamente.
+2. Extraia o ZIP incremental na raiz do repositório atualizado para 2.6.6 e publique. Não há arquivos a excluir.
+3. Em **Gestão de atividades**, pai e mãe veem o total de mensagens atualmente favoritas, as marcadas no dia de referência, as marcadas no período e o gráfico por dia. Os filtros de data e período existentes também se aplicam a este indicador; o de perfil continua exclusivo das atividades de nomes.
+4. O histórico usa a data em que a mãe marcou a mensagem (horário de Brasília), não a data de publicação dela. Favoritas anteriores sem data de marcação conhecida entram no total, separadamente dos dias. Ao desfavoritar uma mensagem, ela deixa de contar; uma nova marcação registra a data da nova escolha.
+5. A lista individual de favoritas segue privada da mãe. O pai recebe apenas contagens agregadas. Os indicadores são atualizados com a consulta de perfil existente (a cada minuto enquanto conectado e visível) e mostram o horário da última consulta. No offline autorizado, mostram a última cópia disponível. Escolhas recém-realizadas offline entram nos números compartilhados somente após sincronização, mantendo a data original; pendências criadas em versões anteriores, sem essa data, entram como favoritas sem data de registro.
 
 ## Atualizar da 2.6.4 ou 2.6.5 para a 2.6.6
 
