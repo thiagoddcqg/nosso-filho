@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canEditName,canReview,canApprove,canReject,canDelete,canDefer,canReopen,initialReviewResolved,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canEditName,editDetailsOnly,canReview,canApprove,canReject,canDelete,canDefer,canReopen,initialReviewResolved,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
@@ -46,7 +46,12 @@ describe('fluxo de escolha',()=>{
     for(const role of ['mother','father'] as const){
       expect(canEditName(role,'pending')).toBe(true)
       expect(nextStatus(role,'pending','edited')).toBe('pending')
-      for(const status of ['approved','mother_approved','rejected_mother','rejected_father'] as const){
+      expect(canEditName(role,'approved')).toBe(true)
+      expect(nextStatus(role,'approved','edited')).toBe('approved')
+      expect(editDetailsOnly('approved')).toBe(true)
+      expect(editDetailsOnly('in_analysis')).toBe(true)
+      expect(editDetailsOnly('pending')).toBe(false)
+      for(const status of ['mother_approved','rejected_mother','rejected_father'] as const){
         expect(canEditName(role,status)).toBe(false)
         expect(()=>nextStatus(role,status,'edited')).toThrow()
       }
@@ -69,10 +74,11 @@ describe('fluxo de escolha',()=>{
     expect(nextStatus('mother','pending','reject')).toBe('rejected_mother')
     expect(nextStatus('father','mother_approved','reject')).toBe('rejected_father')
   })
-  it('reabre a primeira etapa e impede edição de nome avaliado',()=>{
+  it('reabre a primeira etapa e impede excluir nome aprovado',()=>{
     expect(nextStatus('father','approved','reopen')).toBe('pending')
     expect(nextStatus('mother','rejected_mother','reopen')).toBe('pending')
-    expect(()=>nextStatus('father','approved','edited')).toThrow()
+    expect(nextStatus('father','approved','edited')).toBe('approved')
+    expect(()=>nextStatus('father','rejected_father','edited')).toThrow()
     expect(canDelete('approved')).toBe(false)
     expect(canDelete('pending')).toBe(true)
     expect(canReview('father','mother_approved')).toBe(true)

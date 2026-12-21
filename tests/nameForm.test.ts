@@ -16,6 +16,14 @@ describe('formulário de dados do nome',()=>{
     expect(html).toContain('Uma opção especial')
     expect(html).toContain('O nome e o status Em análise serão preservados.')
   })
+  it('protege o nome e informa que a aprovação e o ranking não serão alterados',()=>{
+    const html=renderToStaticMarkup(createElement(NameForm,{...props,detailsOnly:true,preservesRanking:true}))
+    expect(html).toContain('readOnly=""')
+    expect(html).toContain('O nome, a aprovação do casal e o ranking serão preservados.')
+    expect(html).toContain('value="Vencedor"')
+    expect(html).toContain('value="Latim"')
+    expect(html).toContain('Uma opção especial')
+  })
   it('mantém a edição de nome habilitada na primeira etapa',()=>{
     const html=renderToStaticMarkup(createElement(NameForm,props))
     expect(html).toContain('Editar nome')

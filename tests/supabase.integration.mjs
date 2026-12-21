@@ -301,26 +301,83 @@ try {
  assert.equal(motherProposed.proposedBy,'mother');assert.equal(motherProposed.approvedBy,null)
  await denied(()=>approve(motherProposed))
  await role(f);const fatherConfirmed=await approve(motherProposed);assert.equal(fatherConfirmed.approvedBy,'father')
+ // Atualização 2.6.3: preserva exatamente o ranking vigente, sem escrever nomes nem mexer no cursor.
+ await db.exec('reset role')
+ const beforeApprovedEdit=(await db.query('select to_jsonb(n) as row from public.nf_names n order by id')).rows
+ const rankRowBefore=(await db.query('select * from public.nf_couple_ranking')).rows
+ const cursorBeforeEdit=(await db.query('select * from public.nf_sync')).rows
+ const approvedEditUpgrade=await fs.readFile(new URL('../supabase/upgrade-2.6.3.sql',import.meta.url),'utf8')
+ await db.exec(approvedEditUpgrade);await db.exec(approvedEditUpgrade)
+ assert.deepEqual((await db.query("select to_jsonb(n)-'ranking_revision' as row from public.nf_names n order by id")).rows,beforeApprovedEdit)
+ assert.deepEqual((await db.query('select * from public.nf_couple_ranking')).rows,rankRowBefore)
+ assert.deepEqual((await db.query('select * from public.nf_sync')).rows,cursorBeforeEdit)
+ await role(f)
+ assert.deepEqual(await rpc('nf_ranking_get'),fatherConfirmed)
+ const approvedAbel=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===abel.id).record
+ const approvedPayload={name:approvedAbel.name,meaning:'Novo significado',origin:'Hebraica',notes:'Dados registrados pelo pai'}
+ const approvedArgs=[approvedAbel.id,approvedAbel.revision,'approved','edited',JSON.stringify(approvedPayload)]
+ await role(o);await denied(()=>rpc('nf_mutate',approvedArgs))
+ await role(null);await denied(()=>rpc('nf_mutate',approvedArgs))
+ await role(f)
+ assert.equal((await rpc('nf_mutate',[...approvedArgs.slice(0,4),JSON.stringify({...approvedPayload,name:'Abelardo'})])).state,'conflict')
+ await denied(()=>rpc('nf_mutate',[...approvedArgs.slice(0,4),JSON.stringify({...approvedPayload,meaning:'x'.repeat(251)})]))
+ const beforeApprovedDelta=await rpc('nf_delta',[0,250])
+ assert.equal((await rpc('nf_mutate',approvedArgs)).state,'committed')
+ assert.equal((await rpc('nf_mutate',approvedArgs)).state,'conflict')
+ const approvedDelta=await rpc('nf_delta',[beforeApprovedDelta.cursor,250])
+ assert.equal(approvedDelta.changes.length,1)
+ const editedAbel=approvedDelta.changes[0].record
+ assert.notEqual(editedAbel.revision,approvedAbel.revision)
+ for(const k of ['name','nameKey','status','createdBy','createdAt'])assert.equal(editedAbel[k],approvedAbel[k])
+ for(const k of ['meaning','origin','notes'])assert.equal(editedAbel[k],approvedPayload[k])
+ assert.deepEqual(editedAbel.history.slice(0,-1),approvedAbel.history)
+ assert.deepEqual([editedAbel.history.at(-1).role,editedAbel.history.at(-1).action,editedAbel.history.at(-1).from,editedAbel.history.at(-1).to],['father','edited','approved','approved'])
+ assert.deepEqual(await rpc('nf_ranking_get'),fatherConfirmed)
+ await role(m)
+ assert.equal((await rpc('nf_mutate',[editedAbel.id,editedAbel.revision,'approved','edited',JSON.stringify({...approvedPayload,notes:'Dados revisados pela mãe'})])).state,'committed')
+ const editedByMother=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===abel.id).record
+ assert.equal(editedByMother.notes,'Dados revisados pela mãe')
+ assert.equal(editedByMother.history.at(-1).role,'mother')
+ assert.deepEqual(await rpc('nf_ranking_get'),fatherConfirmed)
+ // Também preserva proposta pendente e permite confirmá-la usando a mesma assinatura.
+ const newProposed=await propose(ordered,fatherConfirmed)
+ await role(f)
+ const approvedLucas=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===lucas.id).record
+ assert.equal((await rpc('nf_mutate',[approvedLucas.id,approvedLucas.revision,'approved','edited',JSON.stringify({name:approvedLucas.name,meaning:approvedLucas.meaning,origin:approvedLucas.origin,notes:'Complemento com proposta pendente'})])).state,'committed')
+ assert.deepEqual(await rpc('nf_ranking_get'),newProposed)
+ const confirmedAfterDetails=await approve(newProposed)
+ assert.equal(confirmedAfterDetails.approvedBy,'father')
+ // Reaplicar o SQL não apaga a revisão de ranking preservada por uma edição.
+ await db.exec('reset role');await db.exec(approvedEditUpgrade)
+ await role(f);assert.deepEqual(await rpc('nf_ranking_get'),confirmedAfterDetails)
+ // Cadastro de novos nomes continua funcionando mesmo com a coluna adicional.
+ assert.deepEqual(await rpc('nf_import',[JSON.stringify([{name:'Augusto'}])]),{created:1,duplicates:0})
  // Um novo nome aprovado invalida a confirmação; a aprovação de ranking antigo é recusada.
  await role(m);assert.equal((await rpc('nf_mutate',[fatherEdited.id,fatherEdited.revision,'in_analysis','approve'])).state,'committed')
  const motherRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
  await role(f);assert.equal((await rpc('nf_mutate',[motherRafael.id,motherRafael.revision,'mother_approved','approve'])).state,'committed')
  const staleRanking=await rpc('nf_ranking_get')
- assert.equal(staleRanking.stale,true);assert.equal(staleRanking.candidates.length,4);assert.equal(staleRanking.revision,fatherConfirmed.revision)
- assert.notEqual(staleRanking.candidateToken,fatherConfirmed.candidateToken)
- await denied(()=>approve(fatherConfirmed));await denied(()=>propose(ordered,staleRanking))
+ assert.equal(staleRanking.stale,true);assert.equal(staleRanking.candidates.length,4);assert.equal(staleRanking.revision,confirmedAfterDetails.revision)
+ assert.notEqual(staleRanking.candidateToken,confirmedAfterDetails.candidateToken)
+ await denied(()=>approve(confirmedAfterDetails));await denied(()=>propose(ordered,staleRanking))
  const revised=await propose([...ordered,rafael.id],staleRanking)
  assert.equal(revised.stale,false);assert.equal(revised.approvedBy,null)
  await role(m);const revisedConfirmed=await approve(revised);assert.equal(revisedConfirmed.approvedBy,'mother')
  // Reabrir e voltar ao mesmo conjunto também invalida o ranking anterior.
- const approvedRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
- assert.equal((await rpc('nf_mutate',[approvedRafael.id,approvedRafael.revision,'approved','reopen'])).state,'committed')
- const reopenedRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
- assert.equal((await rpc('nf_mutate',[reopenedRafael.id,reopenedRafael.revision,'pending','approve'])).state,'committed')
- const firstRafael=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
- await role(f);assert.equal((await rpc('nf_mutate',[firstRafael.id,firstRafael.revision,'mother_approved','approve'])).state,'committed')
+ const approvedForReopen=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===abel.id).record
+ assert.equal((await rpc('nf_mutate',[approvedForReopen.id,approvedForReopen.revision,'approved','reopen'])).state,'committed')
+ const reopenedForReopen=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===abel.id).record
+ assert.equal((await rpc('nf_mutate',[reopenedForReopen.id,reopenedForReopen.revision,'pending','approve'])).state,'committed')
+ const firstForReopen=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===abel.id).record
+ await role(f);assert.equal((await rpc('nf_mutate',[firstForReopen.id,firstForReopen.revision,'mother_approved','approve'])).state,'committed')
  const sameCandidates=(await rpc('nf_ranking_get'))
  assert.equal(sameCandidates.stale,true);assert.equal(sameCandidates.candidates.length,4)
  assert.notEqual(sameCandidates.candidateToken,revisedConfirmed.candidateToken)
- console.log('PostgreSQL: autorização, avaliações, sincronização, cronômetros, edição de ambos e ranking com aprovação bilateral OK.')
+ // Uma edição complementar não revalida um ranking que já estava desatualizado.
+ const rafaelAfterReapprove=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ assert.equal((await rpc('nf_mutate',[rafaelAfterReapprove.id,rafaelAfterReapprove.revision,'approved','edited',JSON.stringify({name:rafaelAfterReapprove.name,meaning:rafaelAfterReapprove.meaning,origin:rafaelAfterReapprove.origin,notes:'Editado após nova aprovação'})])).state,'committed')
+ assert.deepEqual(await rpc('nf_ranking_get'),sameCandidates)
+ await db.exec('reset role');await db.exec(approvedEditUpgrade)
+ await role(m);assert.deepEqual(await rpc('nf_ranking_get'),sameCandidates)
+ console.log('PostgreSQL: autorização, avaliações, sincronização, cronômetros, edição de ambos, ranking com aprovação bilateral e preservação após enriquecimento OK.')
 }finally{await db.close()}
