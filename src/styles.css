@@ -133,3 +133,7 @@
 .timer-card-actions .primary{margin-right:auto}
 .timer-dashboard .timer-feedback{display:flex;align-items:center;gap:8px;color:var(--green);font-size:13px;margin:0}
 .timer-feedback svg{flex:none}
+
+/* Edição de dados complementares durante a análise da mãe. */
+.name-actions .name-enrich{font-size:12px;min-height:35px;padding:6px 10px;border-radius:9px;gap:6px;white-space:nowrap}
+.name-form input[readonly]{background:var(--surface2);color:var(--muted);cursor:default}

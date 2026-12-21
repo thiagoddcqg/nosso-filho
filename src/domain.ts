@@ -49,8 +49,11 @@ export function canReopen(role: Role, status: Status) {
 export function motherDecided(status: Status) {
   return status !== 'pending' && status !== 'in_analysis'
 }
+export function canEditName(role: Role, status: Status) {
+  return status === 'pending' || (role === 'mother' && status === 'in_analysis')
+}
 export function nextStatus(role: Role, from: Status, action: Action): Status {
-  if (action === 'edited' && from === 'pending') return from
+  if (action === 'edited' && canEditName(role,from)) return from
   if (action === 'reopen' && canReopen(role,from)) return 'pending'
   if (action === 'defer' && canDefer(role,from)) return 'in_analysis'
   if (canReview(role,from)) {

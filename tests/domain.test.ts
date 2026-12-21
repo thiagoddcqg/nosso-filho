@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canReview,canDelete,canDefer,canReopen,motherDecided,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canEditName,canReview,canDelete,canDefer,canReopen,motherDecided,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
@@ -27,8 +27,20 @@ describe('fluxo de escolha',()=>{
     expect(nextStatus('mother','in_analysis','reject')).toBe('rejected_mother')
     expect(nextStatus('mother','in_analysis','reopen')).toBe('pending')
     for(const action of ['approve','reject','reopen','defer','edited'] as const)expect(()=>nextStatus('father','in_analysis',action)).toThrow()
-    expect(()=>nextStatus('mother','in_analysis','edited')).toThrow()
+    expect(nextStatus('mother','in_analysis','edited')).toBe('in_analysis')
     expect(nextStatus('father','mother_approved','approve')).toBe('approved')
+  })
+  it('permite enriquecimento sem mudar a etapa de avaliação',()=>{
+    expect(canEditName('mother','in_analysis')).toBe(true)
+    expect(canEditName('father','in_analysis')).toBe(false)
+    for(const role of ['mother','father'] as const){
+      expect(canEditName(role,'pending')).toBe(true)
+      expect(nextStatus(role,'pending','edited')).toBe('pending')
+      for(const status of ['approved','mother_approved','rejected_mother','rejected_father'] as const){
+        expect(canEditName(role,status)).toBe(false)
+        expect(()=>nextStatus(role,status,'edited')).toThrow()
+      }
+    }
   })
   it('filtra nomes em análise sem contá-los como avaliações concluídas',()=>{
     expect(inCategory('in_analysis','in_analysis')).toBe(true)

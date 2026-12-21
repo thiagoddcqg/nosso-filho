@@ -146,5 +146,56 @@ try {
  await db.exec('reset role')
  assert.deepEqual((await db.query('select * from public.nf_sync')).rows,before)
  assert.deepEqual((await db.query('select * from public.nf_names order by id')).rows,recordsBefore)
- console.log('PostgreSQL: autorização, unicidade, transições, histórico, idempotência, exclusões, cursor, ingestão e cronômetros OK.')
+ // Atualização 2.4.0: edição de dados em análise sem alterar decisões nem registros existentes.
+ const timersBefore=(await db.query('select * from public.nf_timers order by id')).rows
+ const gestationBefore=(await db.query('select * from public.nf_gestation')).rows
+ const detailsUpgrade=await fs.readFile(new URL('../supabase/upgrade-2.4.0.sql',import.meta.url),'utf8')
+ await db.exec(detailsUpgrade);await db.exec(detailsUpgrade)
+ assert.deepEqual((await db.query('select * from public.nf_sync')).rows,before)
+ assert.deepEqual((await db.query('select * from public.nf_names order by id')).rows,recordsBefore)
+ assert.deepEqual((await db.query('select * from public.nf_timers order by id')).rows,timersBefore)
+ assert.deepEqual((await db.query('select * from public.nf_gestation')).rows,gestationBefore)
+ const analysis=newer.changes.find(x=>x.id===erico.id).record
+ const payload={name:analysis.name,meaning:'Governante revisado',origin:'Germânica',notes:'Nome em consideração'}
+ const editArgs=[analysis.id,analysis.revision,'in_analysis','edited',JSON.stringify(payload)]
+ await role(null);await denied(()=>rpc('nf_mutate',editArgs))
+ await role(o);await denied(()=>rpc('nf_mutate',editArgs))
+ await role(f);assert.equal((await rpc('nf_mutate',editArgs)).state,'conflict')
+ await role(m)
+ assert.equal((await rpc('nf_mutate',[...editArgs.slice(0,4),JSON.stringify({...payload,name:'Miguel'})])).state,'conflict')
+ await denied(()=>rpc('nf_mutate',[...editArgs.slice(0,4),JSON.stringify({...payload,notes:'x'.repeat(1001)})]))
+ assert.equal((await rpc('nf_mutate',editArgs)).state,'committed')
+ assert.equal((await rpc('nf_mutate',editArgs)).state,'conflict')
+ await role(f)
+ const edits=await rpc('nf_delta',[newer.cursor,250])
+ assert.equal(edits.changes.length,1)
+ const enriched=edits.changes[0].record
+ assert.equal(enriched.name,analysis.name)
+ assert.equal(enriched.nameKey,analysis.nameKey)
+ assert.equal(enriched.status,'in_analysis')
+ assert.equal(enriched.meaning,payload.meaning)
+ assert.equal(enriched.origin,payload.origin)
+ assert.equal(enriched.notes,payload.notes)
+ assert.deepEqual(enriched.history.slice(0,-1),analysis.history)
+ assert.equal(enriched.history.at(-1).action,'edited')
+ assert.equal(enriched.history.at(-1).from,'in_analysis')
+ assert.equal(enriched.history.at(-1).to,'in_analysis')
+ assert.equal(enriched.history.at(-1).role,'mother')
+ assert.deepEqual(enriched.history.at(-1).fieldsAdded,{meaning:false,origin:true,notes:true})
+ assert.equal((await rpc('nf_mutate',[enriched.id,enriched.revision,'in_analysis','approve'])).state,'conflict')
+ await role(m);assert.equal((await rpc('nf_mutate',[enriched.id,enriched.revision,'in_analysis','approve'])).state,'committed')
+ await role(f)
+ const motherApproved=(await rpc('nf_delta',[edits.cursor,250])).changes[0].record
+ assert.equal(motherApproved.status,'mother_approved')
+ assert.equal(motherApproved.notes,payload.notes)
+ assert.equal((await rpc('nf_mutate',[motherApproved.id,motherApproved.revision,'mother_approved','approve'])).state,'committed')
+ const coupleApproved=(await rpc('nf_delta',[edits.cursor,250])).changes[0].record
+ assert.equal(coupleApproved.status,'approved')
+ assert.equal(coupleApproved.origin,payload.origin)
+ assert.equal((await rpc('nf_mutate',[coupleApproved.id,coupleApproved.revision,'approved','edited',JSON.stringify(payload)])).state,'conflict')
+ // A edição convencional dos nomes pendentes continua disponível para ambos.
+ await rpc('nf_import',[JSON.stringify([{name:'Miguel'}])])
+ const pending=(await rpc('nf_delta',[0,250])).changes.find(x=>x.record?.name==='Miguel').record
+ assert.equal((await rpc('nf_mutate',[pending.id,pending.revision,'pending','edited',JSON.stringify({...payload,name:'Miguel'})])).state,'committed')
+ console.log('PostgreSQL: autorização, unicidade, transições, histórico, idempotência, exclusões, cursor, ingestão, cronômetros e edição em análise OK.')
 }finally{await db.close()}
