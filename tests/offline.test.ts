@@ -14,6 +14,17 @@ describe('fila de avaliações offline',()=>{
   it('não permite aprovação pelo pai antes da mãe',()=>{
     expect(()=>makeReview(n,'f','father','approve',id)).toThrow()
   })
+  it('registra a rejeição antecipada pelo pai e recupera sua fila offline',()=>{
+    const analysis:NameRecord={...n,status:'in_analysis',revision:'s:10'}
+    const q=makeReview(analysis,'f','father','reject',id,1000)
+    expect(q).toMatchObject({from:'in_analysis',to:'rejected_father',role:'father',action:'reject'})
+    expect(overlayReviews([analysis],[q])[0].status).toBe('rejected_father')
+    expect(analysis.status).toBe('in_analysis')
+    expect(validateReviewBackup({version:1,identity:'f',role:'father',reviews:[q]},'f','father')).toEqual([q])
+    expect(()=>makeReview(analysis,'f','father','approve',id)).toThrow()
+    expect(()=>makeReview(n,'f','father','reject',id)).toThrow()
+    expect(overlayReviews([{...analysis,revision:'s:11',status:'mother_approved'}],[q])[0].status).toBe('mother_approved')
+  })
   it('não sobrepõe uma versão alterada nem um conflito',()=>{
     const q=makeReview(n,'m','mother','reject',id)
     expect(overlayReviews([{...n,revision:'10:123001'}],[q])[0].status).toBe('pending')

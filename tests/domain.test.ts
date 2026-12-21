@@ -1,9 +1,13 @@
 import {describe,it,expect} from 'vitest'
-import {nextStatus,canEditName,canReview,canDelete,canDefer,canReopen,motherDecided,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
+import {nextStatus,canEditName,canReview,canApprove,canReject,canDelete,canDefer,canReopen,initialReviewResolved,categories,defaultCategory,defaultPageSize,validPageSize,paginate,applyNameUpdates,inCategory,normalize,nameKey,validate,isSimpleName,filterNames,type NameRecord} from '../src/domain'
 describe('fluxo de escolha',()=>{
   it('exige aprovação da mãe antes da decisão final',()=>{
     expect(()=>nextStatus('father','pending','approve')).toThrow()
     expect(()=>nextStatus('father','pending','reject')).toThrow()
+    expect(canReject('father','pending')).toBe(false)
+    expect(canApprove('father','pending')).toBe(false)
+    expect(canReject('father','mother_approved')).toBe(true)
+    expect(canApprove('father','mother_approved')).toBe(true)
     expect(nextStatus('mother','pending','approve')).toBe('mother_approved')
     expect(nextStatus('father','mother_approved','approve')).toBe('approved')
     expect(()=>nextStatus('mother','mother_approved','approve')).toThrow()
@@ -17,16 +21,21 @@ describe('fluxo de escolha',()=>{
       expect(()=>nextStatus('mother',status,'defer')).toThrow()
     }
   })
-  it('restringe todas as decisões da categoria em análise à mãe',()=>{
+  it('permite rejeição pelo pai em análise sem liberar aprovação',()=>{
     expect(canReview('mother','in_analysis')).toBe(true)
-    expect(canReview('father','in_analysis')).toBe(false)
+    expect(canReview('father','in_analysis')).toBe(true)
+    expect(canReject('father','in_analysis')).toBe(true)
+    expect(canApprove('father','in_analysis')).toBe(false)
+    expect(canApprove('mother','in_analysis')).toBe(true)
+    expect(canReject('mother','in_analysis')).toBe(true)
+    expect(nextStatus('father','in_analysis','reject')).toBe('rejected_father')
     expect(canReopen('mother','in_analysis')).toBe(true)
     expect(canReopen('father','in_analysis')).toBe(false)
     expect(canDelete('in_analysis')).toBe(false)
     expect(nextStatus('mother','in_analysis','approve')).toBe('mother_approved')
     expect(nextStatus('mother','in_analysis','reject')).toBe('rejected_mother')
     expect(nextStatus('mother','in_analysis','reopen')).toBe('pending')
-    for(const action of ['approve','reject','reopen','defer','edited'] as const)expect(()=>nextStatus('father','in_analysis',action)).toThrow()
+    for(const action of ['approve','reopen','defer','edited'] as const)expect(()=>nextStatus('father','in_analysis',action)).toThrow()
     expect(nextStatus('mother','in_analysis','edited')).toBe('in_analysis')
     expect(nextStatus('father','mother_approved','approve')).toBe('approved')
   })
@@ -46,12 +55,12 @@ describe('fluxo de escolha',()=>{
     expect(inCategory('in_analysis','in_analysis')).toBe(true)
     expect(inCategory('in_analysis','pending')).toBe(false)
     expect(inCategory('in_analysis','rejected')).toBe(false)
-    expect(motherDecided('pending')).toBe(false)
-    expect(motherDecided('in_analysis')).toBe(false)
-    expect(motherDecided('mother_approved')).toBe(true)
-    expect(motherDecided('approved')).toBe(true)
-    expect(motherDecided('rejected_mother')).toBe(true)
-    expect(motherDecided('rejected_father')).toBe(true)
+    expect(initialReviewResolved('pending')).toBe(false)
+    expect(initialReviewResolved('in_analysis')).toBe(false)
+    expect(initialReviewResolved('mother_approved')).toBe(true)
+    expect(initialReviewResolved('approved')).toBe(true)
+    expect(initialReviewResolved('rejected_mother')).toBe(true)
+    expect(initialReviewResolved('rejected_father')).toBe(true)
     const records=[{name:'João',meaning:'',origin:'',notes:'',status:'in_analysis',createdAt:1},{name:'Gabriel',meaning:'',origin:'',notes:'',status:'pending',createdAt:2}] as NameRecord[]
     expect(filterNames(records,'','in_analysis','az').map(n=>n.name)).toEqual(['João'])
   })

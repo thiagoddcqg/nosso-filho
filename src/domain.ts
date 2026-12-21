@@ -37,8 +37,14 @@ export const nameKey = (s: string) => cleanName(s).toLowerCase()
   .replace(/[àáâãäå]/g,'a').replace(/[èéêë]/g,'e').replace(/[ìíîï]/g,'i')
   .replace(/[òóôõö]/g,'o').replace(/[ùúûü]/g,'u').replace(/[ýÿ]/g,'y')
   .replace(/ñ/g,'n').replace(/ç/g,'c')
-export function canReview(role: Role, status: Status) {
+export function canApprove(role: Role, status: Status) {
   return (role === 'mother' && (status === 'pending' || status === 'in_analysis')) || (role === 'father' && status === 'mother_approved')
+}
+export function canReject(role: Role, status: Status) {
+  return canApprove(role,status) || (role === 'father' && status === 'in_analysis')
+}
+export function canReview(role: Role, status: Status) {
+  return canApprove(role,status) || canReject(role,status)
 }
 export function canDefer(role: Role, status: Status) {
   return role === 'mother' && status === 'pending'
@@ -46,7 +52,8 @@ export function canDefer(role: Role, status: Status) {
 export function canReopen(role: Role, status: Status) {
   return status !== 'pending' && (status !== 'in_analysis' || role === 'mother')
 }
-export function motherDecided(status: Status) {
+// A triagem encerra também quando o pai rejeita antecipadamente um nome em análise.
+export function initialReviewResolved(status: Status) {
   return status !== 'pending' && status !== 'in_analysis'
 }
 export function canEditName(role: Role, status: Status) {
@@ -56,10 +63,8 @@ export function nextStatus(role: Role, from: Status, action: Action): Status {
   if (action === 'edited' && canEditName(role,from)) return from
   if (action === 'reopen' && canReopen(role,from)) return 'pending'
   if (action === 'defer' && canDefer(role,from)) return 'in_analysis'
-  if (canReview(role,from)) {
-    if (action === 'approve') return role === 'mother' ? 'mother_approved' : 'approved'
-    if (action === 'reject') return role === 'mother' ? 'rejected_mother' : 'rejected_father'
-  }
+  if (action === 'approve' && canApprove(role,from)) return role === 'mother' ? 'mother_approved' : 'approved'
+  if (action === 'reject' && canReject(role,from)) return role === 'mother' ? 'rejected_mother' : 'rejected_father'
   throw new Error('Esta ação não é permitida nesta etapa.')
 }
 export function inCategory(status: Status, category: Category) {

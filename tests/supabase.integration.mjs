@@ -197,5 +197,59 @@ try {
  await rpc('nf_import',[JSON.stringify([{name:'Miguel'}])])
  const pending=(await rpc('nf_delta',[0,250])).changes.find(x=>x.record?.name==='Miguel').record
  assert.equal((await rpc('nf_mutate',[pending.id,pending.revision,'pending','edited',JSON.stringify({...payload,name:'Miguel'})])).state,'committed')
- console.log('PostgreSQL: autorização, unicidade, transições, histórico, idempotência, exclusões, cursor, ingestão, cronômetros e edição em análise OK.')
+ // Atualização 2.5.0: somente a rejeição do pai passa a ser permitida em análise.
+ await db.exec('reset role')
+ const tables=['nf_names','nf_members','nf_sync','nf_timers','nf_gestation','nf_review_operations']
+ const snapshot=async()=>Object.fromEntries(await Promise.all(tables.map(async table=>[table,(await db.query('select * from public.'+table+' order by 1')).rows])))
+ const beforeRejectUpgrade=await snapshot()
+ const rejectUpgrade=await fs.readFile(new URL('../supabase/upgrade-2.5.0.sql',import.meta.url),'utf8')
+ await db.exec(rejectUpgrade);await db.exec(rejectUpgrade)
+ assert.deepEqual(await snapshot(),beforeRejectUpgrade)
+ await role(m)
+ await rpc('nf_import',[JSON.stringify([{name:'Lucas',meaning:'Luminoso',origin:'Latim',notes:'Preservar'},{name:'Mateus'},{name:'Rafael'}])])
+ const initial=(await rpc('nf_delta',[0,250])).changes.map(x=>x.record).filter(Boolean)
+ const lucas=initial.find(n=>n.name==='Lucas'),mateus=initial.find(n=>n.name==='Mateus'),rafael=initial.find(n=>n.name==='Rafael')
+ for(const n of [lucas,mateus])assert.equal((await rpc('nf_mutate',[n.id,n.revision,'pending','defer'])).state,'committed')
+ const beforeFather=(await rpc('nf_delta',[0,250]))
+ const inAnalysis=beforeFather.changes.filter(x=>[lucas.id,mateus.id].includes(x.id)).map(x=>x.record)
+ const firstReject=inAnalysis.find(n=>n.id===lucas.id),secondReject=inAnalysis.find(n=>n.id===mateus.id)
+ const rejectArgs=[firstReject.id,firstReject.revision,'in_analysis','reject']
+ await role(null);await denied(()=>rpc('nf_mutate',rejectArgs))
+ await role(o);await denied(()=>rpc('nf_mutate',rejectArgs))
+ await role(f);await denied(()=>rpc('nf_next_status',['father','in_analysis','reject']))
+ assert.equal((await rpc('nf_mutate',[rafael.id,rafael.revision,'pending','reject'])).state,'conflict')
+ for(const action of ['approve','reopen','defer','edited'])assert.equal((await rpc('nf_mutate',[firstReject.id,firstReject.revision,'in_analysis',action])).state,'conflict')
+ assert.equal((await rpc('nf_mutate',rejectArgs)).state,'committed')
+ assert.equal((await rpc('nf_mutate',rejectArgs)).state,'conflict')
+ const offlineId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',offlineAt=Date.now()-1000
+ const offlineArgs=[secondReject.id,secondReject.revision,'in_analysis','reject',null,offlineId,offlineAt,'rejected_father']
+ assert.equal((await rpc('nf_mutate',offlineArgs)).state,'committed')
+ assert.equal((await rpc('nf_mutate',offlineArgs)).state,'committed')
+ await role(m)
+ const nowRejected=(await rpc('nf_delta',[beforeFather.cursor,250])).changes.map(x=>x.record)
+ assert.equal(nowRejected.length,2)
+ const rejectedLucas=nowRejected.find(n=>n.id===lucas.id),rejectedMateus=nowRejected.find(n=>n.id===mateus.id)
+ for(const [prior,after] of [[firstReject,rejectedLucas],[secondReject,rejectedMateus]]){
+   assert.equal(after.status,'rejected_father')
+   for(const field of ['name','nameKey','meaning','origin','notes'])assert.equal(after[field],prior[field])
+   assert.deepEqual(after.history.slice(0,-1),prior.history)
+   assert.deepEqual([after.history.at(-1).role,after.history.at(-1).action,after.history.at(-1).from,after.history.at(-1).to],['father','reject','in_analysis','rejected_father'])
+ }
+ assert.equal(rejectedMateus.history.at(-1).operationId,offlineId)
+ assert.equal(rejectedMateus.history.at(-1).performedAt,offlineAt)
+ // Uma aprovação concorrente utilizando a revisão anterior não sobrescreve a rejeição.
+ assert.equal((await rpc('nf_mutate',[firstReject.id,firstReject.revision,'in_analysis','approve'])).state,'conflict')
+ assert.equal((await rpc('nf_mutate',[rejectedLucas.id,rejectedLucas.revision,'rejected_father','reopen'])).state,'committed')
+ const reopened=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===lucas.id).record
+ assert.equal(reopened.status,'pending')
+ await role(f);assert.equal((await rpc('nf_mutate',[reopened.id,reopened.revision,'pending','approve'])).state,'conflict')
+ await role(m);assert.equal((await rpc('nf_mutate',[reopened.id,reopened.revision,'pending','approve'])).state,'committed')
+ const firstApproved=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===lucas.id).record
+ await role(f);assert.equal((await rpc('nf_mutate',[firstApproved.id,firstApproved.revision,'mother_approved','approve'])).state,'committed')
+ assert.equal((await rpc('nf_delta',[0,250])).changes.find(x=>x.id===lucas.id).record.status,'approved')
+ // Regra de edição em análise da versão anterior continua preservada.
+ await role(m);assert.equal((await rpc('nf_mutate',[rafael.id,rafael.revision,'pending','defer'])).state,'committed')
+ const rafaelAnalysis=(await rpc('nf_delta',[0,250])).changes.find(x=>x.id===rafael.id).record
+ assert.equal((await rpc('nf_mutate',[rafael.id,rafaelAnalysis.revision,'in_analysis','edited',JSON.stringify({name:'Rafael',origin:'Hebraica'})])).state,'committed')
+ console.log('PostgreSQL: autorização, unicidade, transições, histórico, idempotência, exclusões, cursor, ingestão, cronômetros, edição em análise e rejeição antecipada OK.')
 }finally{await db.close()}

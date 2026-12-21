@@ -1,8 +1,16 @@
-# Nosso Filho 2.4.0 — Supabase
+# Nosso Filho 2.5.0 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.4.0 para a 2.5.0
+
+1. Execute **supabase/upgrade-2.5.0.sql** no SQL Editor do mesmo projeto, após a atualização 2.4.0. O script é reexecutável, altera apenas a regra de transição e não modifica registros.
+2. Extraia o ZIP incremental na raiz do repositório, substitua os arquivos correspondentes e preserve os demais. Não há arquivos a excluir.
+3. No perfil do pai, abra a categoria **Em análise**. O botão **Rejeitar** move o nome para **Rejeitados**, com situação **Rejeitado pelo pai**, preservando campos e histórico. A operação também funciona com a fila offline existente.
+4. O pai só pode aprovar depois da aprovação da mãe e não pode rejeitar nomes ainda não analisados. A mãe mantém a edição e as decisões da sua etapa. A reavaliação continua retornando à primeira etapa.
+5. O indicador de progresso agora se chama **Triagem inicial**, pois também considera encerrada a triagem de nomes rejeitados pelo pai antes da aprovação da mãe.
 
 ## Atualizar da 2.3.0 para a 2.4.0
 
@@ -48,12 +56,12 @@ Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substi
 - São 187 mensagens originais, uma por dia de 19/12/2026 a 23/06/2027, inclusive. A troca acompanha o calendário de Brasília, inclusive se a página permanecer aberta. Há mais 20 recados que se alternam após a data prevista, sem presumir que o nascimento ocorreu.
 - O cartão é assinado "Com amor, Thiago" e mostra os dias restantes até a data prevista (estimativa, não data definitiva).
 - Conteúdo estático em `src/dailyLove.ts`: funciona offline, sem chamadas extras de API, consultas ao Supabase, tabelas ou alterações de banco. As mensagens do pacote público podem ser lidas no código; a restrição por perfil é visual, não de confidencialidade.
-- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração original; para a primeira instalação dos cronômetros use o SQL privado da 2.2.0, seguido dos upgrades 2.3.0 e 2.4.0.
+- Para quem ainda não realizou a migração, este ZIP substitui integralmente o 2.0.0 e mantém o mesmo schema e as mesmas ferramentas de migração. Se já tiver migrado, não é necessário repetir a migração original; para a primeira instalação dos cronômetros use o SQL privado da 2.2.0, seguido dos upgrades 2.3.0, 2.4.0 e 2.5.0.
 
 ## 1. Criar o destino
 
 1. Abra [Supabase](https://supabase.com/dashboard), crie um projeto no plano Free (ex.: `nosso-filho`). Guarde a senha do banco em local seguro.
-2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo e, depois, **supabase-v2.2.0.sql** (entregue separadamente), **supabase/upgrade-2.3.0.sql** e **supabase/upgrade-2.4.0.sql**. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
+2. No SQL Editor, execute integralmente **supabase/schema.sql** em um projeto novo e, depois, **supabase-v2.2.0.sql** (entregue separadamente), **supabase/upgrade-2.3.0.sql**, **supabase/upgrade-2.4.0.sql** e **supabase/upgrade-2.5.0.sql**. A aplicação fica bloqueada para dados até a migração ser validada e liberada.
 3. No menu Connect ou Settings → API Keys, copie a URL `https://<referência>.supabase.co` e a chave **sb_publishable_...**. Nunca use a chave secret ou service_role no GitHub, na aplicação ou no frontend.
 4. Configure o provedor Google em Authentication → Sign In / Providers. No Google Auth Platform, crie um cliente OAuth Web, configure a origem JavaScript `https://thiagoddcqg.github.io`, e copie o callback exibido pelo provedor Supabase (`https://<referência>.supabase.co/auth/v1/callback`) para as URIs autorizadas. Insira o Client ID e Client Secret apenas na configuração do provedor Google no Supabase. Se o consentimento Google estiver em teste, inclua as duas contas como usuários de teste.
 5. Em Authentication → URL Configuration, defina Site URL e Redirect URLs como `https://thiagoddcqg.github.io/nosso-filho/`. Se usar domínio ou caminho diferente, configure o endereço real exato (preserve a mesma origem para recuperar o IndexedDB).
