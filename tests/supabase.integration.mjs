@@ -379,5 +379,39 @@ try {
  assert.deepEqual(await rpc('nf_ranking_get'),sameCandidates)
  await db.exec('reset role');await db.exec(approvedEditUpgrade)
  await role(m);assert.deepEqual(await rpc('nf_ranking_get'),sameCandidates)
+ // Favoritas privadas, idempotentes e independentes da lista de nomes.
+ await db.exec('reset role')
+ const favoritesUpgrade=await fs.readFile(new URL('../supabase/upgrade-2.6.5.sql',import.meta.url),'utf8')
+ const namesBeforeFavorites=(await db.query('select * from nf_names order by id')).rows
+ const cursorBeforeFavorites=(await db.query('select * from nf_sync')).rows
+ await db.exec(favoritesUpgrade)
+ const currentBrasilia=(await db.query("select to_char((now() at time zone 'America/Sao_Paulo')::date,'YYYY-MM-DD') as day")).rows[0].day
+ await role(m)
+ assert.deepEqual((await rpc('nf_profile')).loveFavorites,[])
+ await denied(()=>rpc('nf_love_favorite_set',['2026-12-18',true]))
+ await denied(()=>rpc('nf_love_favorite_set',['9999-12-31',true]))
+ await denied(()=>rpc('nf_love_favorite_set',[null,true]))
+ await denied(()=>db.query('select * from nf_love_favorites'))
+ await denied(()=>rpc('nf_love_favorite_dates',[m]))
+ if(currentBrasilia>='2026-12-19'){
+   assert.deepEqual(await rpc('nf_love_favorite_set',['2026-12-19',true]),['2026-12-19'])
+   assert.deepEqual(await rpc('nf_love_favorite_set',['2026-12-19',true]),['2026-12-19'])
+   assert.deepEqual((await rpc('nf_profile')).loveFavorites,['2026-12-19'])
+   await db.exec('reset role');await db.exec(favoritesUpgrade)
+   await role(m);assert.deepEqual((await rpc('nf_profile')).loveFavorites,['2026-12-19'])
+   await role(f);assert.equal((await rpc('nf_profile')).loveFavorites,undefined)
+   await denied(()=>rpc('nf_love_favorite_set',['2026-12-19',true]))
+   await denied(()=>db.query('select * from nf_love_favorites'))
+   await denied(()=>rpc('nf_love_favorite_dates',[m]))
+   await role(m);assert.deepEqual(await rpc('nf_love_favorite_set',['2026-12-19',false]),[])
+   assert.deepEqual(await rpc('nf_love_favorite_set',['2026-12-19',false]),[])
+ }
+ await role(o);await denied(()=>rpc('nf_love_favorite_set',['2026-12-19',true]))
+ await role(null);await denied(()=>rpc('nf_love_favorite_set',['2026-12-19',true]))
+ await db.exec('reset role')
+ assert.deepEqual((await db.query('select * from nf_names order by id')).rows,namesBeforeFavorites)
+ assert.deepEqual((await db.query('select * from nf_sync')).rows,cursorBeforeFavorites)
+ await role(m);assert.deepEqual(await rpc('nf_ranking_get'),sameCandidates)
+ console.log('Favoritas: privacidade, bloqueio de datas, idempotência e preservação de nomes/ranking OK.')
  console.log('PostgreSQL: autorização, avaliações, sincronização, cronômetros, edição de ambos, ranking com aprovação bilateral e preservação após enriquecimento OK.')
 }finally{await db.close()}

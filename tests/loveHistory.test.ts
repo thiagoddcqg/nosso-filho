@@ -3,6 +3,7 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import {describe,it,expect,vi} from 'vitest'
 import {brasiliaDate,loveStart,loveHistoryPage,loveHistoryPageSize,dailyLoveNote,beyondLoveMessages} from '../src/dailyLove'
 import {LoveHistory,LoveHistoryButton} from '../src/LoveHistory'
+import {DailyLoveNote} from '../src/DailyLoveNote'
 
 const at=(day:string)=>new Date(day+'T12:00:00Z')
 describe('Histórico de mensagens no calendário de Brasília',()=>{
@@ -75,6 +76,47 @@ describe('Tela de histórico',()=>{
       expect(html).toContain(dailyLoveNote(at('2026-12-20')).message)
       expect(html).toContain('Com amor, Thiago')
       expect(html).not.toContain(dailyLoveNote(at('2026-12-21')).message)
+    }finally{vi.useRealTimers()}
+  })
+})
+
+describe('Favoritas',()=>{
+  it('combina favoritas, datas, ordenação e ignora datas inválidas, futuras ou anteriores',()=>{
+    const favoriteDates=['2026-12-19','2026-12-21','2026-12-25','2026-12-21','2026-12-18','2026-12-26','2026-02-30','inválida']
+    const opts={today:'2026-12-25',favoriteDates}
+    expect(loveHistoryPage(opts).items.map(x=>x.date)).toEqual(['2026-12-25','2026-12-21','2026-12-19'])
+    expect(loveHistoryPage({...opts,from:'2026-12-20',sort:'oldest'}).items.map(x=>x.date)).toEqual(['2026-12-21','2026-12-25'])
+    expect(loveHistoryPage({...opts,favoriteDates:[]}).total).toBe(0)
+    expect(loveHistoryPage({...opts,from:'2026-12-25',to:'2026-12-19'}).invalid).toBe(true)
+  })
+  it('pagina as favoritas sem perder a data de recados repetidos',()=>{
+    const all=loveHistoryPage({today:'2027-08-01'})
+    const dates=Array.from({length:all.pages},(_,i)=>loveHistoryPage({today:'2027-08-01',page:i+1}).items).flat().map(x=>x.date)
+    const favoriteDates=dates.filter((_,i)=>i%2===0)
+    const opts={today:'2027-08-01',favoriteDates}
+    const first=loveHistoryPage(opts)
+    expect(first.total).toBe(favoriteDates.length)
+    expect(first.items).toHaveLength(loveHistoryPageSize)
+    const result=Array.from({length:first.pages},(_,i)=>loveHistoryPage({...opts,page:i+1}).items).flat().map(x=>x.date)
+    expect(result).toEqual(favoriteDates)
+    const last=loveHistoryPage({...opts,page:first.pages,favoriteDates:favoriteDates.slice(0,5)})
+    expect(last.page).toBe(1)
+  })
+  it('exibe o mesmo coração preenchido no recado diário e histórico somente para a mãe',()=>{
+    vi.useFakeTimers()
+    try{
+      vi.setSystemTime(at('2026-12-20'))
+      const favorites={dates:['2026-12-20','2026-12-21'],canEdit:true,busy:false,error:'',toggle:()=>{}}
+      const html=renderToStaticMarkup(createElement(LoveHistory,{role:'mother',favorites}))
+      expect(html).toContain('Favoritas')
+      expect(html).toContain('aria-label="Remover dos favoritos"')
+      expect(html).toContain('aria-pressed="true"')
+      expect(html).toContain('aria-label="Favoritar mensagem"')
+      expect(html).not.toContain(dailyLoveNote(at('2026-12-21')).message)
+      expect(renderToStaticMarkup(createElement(DailyLoveNote,{role:'mother',favorites}))).toContain('aria-label="Remover dos favoritos"')
+      expect(renderToStaticMarkup(createElement(LoveHistory,{role:'father',favorites}))).toBe('')
+      expect(renderToStaticMarkup(createElement(DailyLoveNote,{role:'father',favorites}))).toBe('')
+      expect(renderToStaticMarkup(createElement(DailyLoveNote,{role:'mother',favorites:{...favorites,canEdit:false}}))).toContain('disabled=""')
     }finally{vi.useRealTimers()}
   })
 })

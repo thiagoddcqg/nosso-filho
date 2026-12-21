@@ -232,3 +232,13 @@
   .love-history-page{gap:5px}
 }
 @media(max-width:350px){.love-history-controls{grid-template-columns:minmax(0,1fr)}}
+
+/* Favoritos do histórico: texto, foco e coração preenchido também em alto contraste. */
+.daily-love-heading,.love-history-date-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.love-favorite-btn{color:var(--muted);flex:0 0 auto;width:40px;height:40px;padding:0;display:grid;place-items:center}
+.love-favorite-btn[aria-pressed=true]{color:var(--pink);border-color:var(--pink);background:var(--surface2)}
+.love-favorite-btn:disabled{opacity:.55;cursor:not-allowed}
+.love-history-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.love-history-tabs .secondary{min-height:40px;display:flex;align-items:center;gap:7px}
+.love-history-tabs .secondary[aria-pressed=true]{color:var(--pink);border-color:var(--pink);background:var(--surface2)}
+.love-favorites-count{font-variant-numeric:tabular-nums;font-size:12px}
