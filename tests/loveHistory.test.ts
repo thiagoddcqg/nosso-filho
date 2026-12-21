@@ -120,3 +120,20 @@ describe('Favoritas',()=>{
     }finally{vi.useRealTimers()}
   })
 })
+
+describe('Indicador offline das favoritas',()=>{
+  it('permite a edição local e informa pendências no histórico e recado diário',()=>{
+    vi.useFakeTimers()
+    try{
+      vi.setSystemTime(at('2026-12-20'))
+      const favorites={dates:['2026-12-20'],canEdit:true,busy:false,error:'',toggle:()=>{},pendingDates:['2026-12-20'],offlineEnabled:true,syncing:false}
+      for(const html of [renderToStaticMarkup(createElement(LoveHistory,{role:'mother',favorites})),renderToStaticMarkup(createElement(DailyLoveNote,{role:'mother',favorites}))]){
+        expect(html).toContain('aguardando sincronização')
+        expect(html).toContain('love-favorite-pending')
+        expect(html).toContain('aria-label="Remover dos favoritos"')
+        expect(html).not.toContain('disabled=""')
+        expect(html).not.toContain('Supabase')
+      }
+    }finally{vi.useRealTimers()}
+  })
+})

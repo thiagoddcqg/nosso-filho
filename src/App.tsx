@@ -10,6 +10,8 @@ import {ActivityDashboard} from './ActivityDashboard'
 import {DailyLoveNote} from './DailyLoveNote'
 import {LoveHistory,LoveHistoryButton,canShowLoveHistory} from './LoveHistory'
 import type {LoveFavorites} from './LoveFavoriteButton'
+import {claimLove,confirmLove,releaseLove,enqueueLove,loadLoveLocal,updateLoveConfirmed,overlayLoveFavorites,clearLoveLocal,isReleasedLoveDate} from './loveOffline'
+import {useLoveLocal} from './useLoveLocal'
 
 import {fetchIbgeBatch,ibgeBatchSize,type IbgeBatch,type IbgeIngestion,type IbgeProgress} from './ibgeNames'
 
@@ -22,7 +24,7 @@ import {NameDetails} from './NameDetails'
 import {RankMark} from './RankMark'
 import {rankingPreview,sortByRanking,rankTier,type RankingSnapshot} from './ranking'
 const quotaKey=(uid:string)=>'nf-quota:'+scopeFor(uid)
-const VERSION='2.6.5'
+const VERSION='2.6.6'
 const TimerDashboard=lazy(()=>import('./TimerDashboard').then(module=>({default:module.TimerDashboard})))
 const offlineConsent=(scope:string)=>'nf-offline-consent:'+scope
 const blank:NameFields={name:'',meaning:'',origin:'',notes:''}
@@ -30,8 +32,8 @@ const icons={all:List,pending:Clock,in_analysis:Hourglass,rejected:X,mother_appr
 const date=(n:number)=>n?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(n):'Agora'
 const errText=(e:unknown)=>{
   const code=typeof e==='object'&&e&&'code' in e?String(e.code):''
-  if(quotaError(e))return 'Limitação temporária do Supabase. Aguarde a próxima tentativa; as avaliações locais serão preservadas.'
-  const map:Record<string,string>={'42501':'Acesso negado. Confira o perfil autorizado no Supabase.','23505':'Esse nome já está cadastrado.','55000':'A migração ainda não foi liberada.','23514':'Verifique se o nome é simples e os campos são válidos.'}
+  if(quotaError(e))return 'Conexão temporariamente limitada. Aguarde a próxima tentativa; as avaliações locais serão preservadas.'
+  const map:Record<string,string>={'42501':'Acesso negado. Confira se seu perfil está autorizado.','23505':'Esse nome já está cadastrado.','55000':'A migração ainda não foi liberada.','23514':'Verifique se o nome é simples e os campos são válidos.'}
   return map[code]||(e instanceof Error?e.message:'Não foi possível concluir a operação.')
 }
 function Modal({title,children,close,wide=false}:{title:string;children:ReactNode;close:()=>void;wide?:boolean}){
@@ -54,15 +56,34 @@ export default function App(){
   const [loveDates,setLoveDates]=useState<string[]|null>(null)
   const [loveBusy,setLoveBusy]=useState(false),[loveError,setLoveError]=useState('')
   const loveEpoch=useRef(0),loveWrite=useRef<symbol|null>(null)
+  const [loveSaving,setLoveSaving]=useState(false),[loveSyncing,setLoveSyncing]=useState(false),[loveWake,setLoveWake]=useState(0)
+  const loveSavingRef=useRef(false),loveRetryAt=useRef(0)
+  const loveScope=user&&role==='mother'&&identity?scopeFor(user.id)+':'+identity:''
+  const loveConsent=!!loveScope&&localStorage.getItem(offlineConsent(scopeFor(identity)))==='on'
+  const loveScopeRef=useRef('');loveScopeRef.current=loveConsent?loveScope:''
+  const loveLocal=useLoveLocal(loveScope,loveConsent,loveDates)
+  const loveOwner=useRef(crypto.randomUUID())
   const [online,setOnline]=useState(()=>navigator.onLine)
   useEffect(()=>{
     const refresh=()=>setOnline(navigator.onLine)
     window.addEventListener('online',refresh);window.addEventListener('offline',refresh)
     return()=>{window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh)}
   },[])
-  function resetLoveFavorites(){loveEpoch.current++;loveWrite.current=null;setLoveDates(null);setLoveBusy(false);setLoveError('')}
+  function resetLoveFavorites(){loveEpoch.current++;loveWrite.current=null;loveSavingRef.current=false;loveRetryAt.current=0;setLoveDates(null);setLoveBusy(false);setLoveSaving(false);setLoveSyncing(false);setLoveError('')}
   async function toggleLoveFavorite(messageDate:string,favorite:boolean){
-    if(!user||role!=='mother'||!memberVerified||!navigator.onLine||loveDates===null||loveWrite.current){
+    if(!user||role!=='mother'||!isReleasedLoveDate(messageDate))return
+    if(loveConsent){
+      if(loveLocal.state?.confirmed===null||!loveLocal.state||loveSavingRef.current)return
+      const id=user.id,key=loveScope
+      loveSavingRef.current=true;setLoveSaving(true);setLoveError('')
+      try{
+        const next=await enqueueLove(key,messageDate,favorite)
+        if(authId.current===id&&loveScopeRef.current===key){loveLocal.accept(key,next);setLoveWake(n=>n+1)}
+      }catch(e){if(authId.current===id)setLoveError('Não foi possível guardar a escolha neste aparelho. '+errText(e))}
+      finally{if(authId.current===id){loveSavingRef.current=false;setLoveSaving(false)}}
+      return
+    }
+    if(!memberVerified||!navigator.onLine||loveDates===null||loveWrite.current){
       if(!navigator.onLine)setLoveError('Conecte-se para salvar as favoritas.')
       return
     }
@@ -75,10 +96,14 @@ export default function App(){
       setLoveDates(dates)
       try{
         const key=profileCache(id),p=JSON.parse(localStorage.getItem(key)||'null') as Profile|null
-        if(p?.role==='mother'&&localStorage.getItem(offlineConsent(scopeFor(p.identity)))==='on')localStorage.setItem(key,JSON.stringify({...p,loveFavorites:dates}))
+        if(p?.role==='mother'&&localStorage.getItem(offlineConsent(scopeFor(p.identity)))==='on'){
+          const scope=scopeFor(id)+':'+p.identity,prior=await loadLoveLocal(scope)
+          const next=await updateLoveConfirmed(scope,dates,prior.serverRevision)
+          if(authId.current===id&&loveWrite.current===operation){loveLocal.accept(scope,next);localStorage.setItem(key,JSON.stringify({...p,loveFavorites:next.confirmed??dates}))}
+        }
       }catch{/* O servidor já confirmou o favorito. */}
     }catch(e){if(authId.current===id&&loveWrite.current===operation)setLoveError('Não foi possível salvar a favorita. '+errText(e))}
-    finally{if(loveWrite.current===operation){loveEpoch.current++;loveWrite.current=null;setLoveBusy(false)}}
+    finally{if(loveWrite.current===operation){loveEpoch.current++;loveWrite.current=null;setLoveBusy(false);setLoveWake(n=>n+1)}}
   }
   function updateTimers(list:SharedTimer[]){
     if(demo)setDemoTimers(list)
@@ -88,6 +113,15 @@ export default function App(){
     setGestationConfig(old=>g&&old&&old.revision>g.revision?old:g)
     if(user&&g&&identity&&localStorage.getItem(offlineConsent(scopeFor(identity)))==='on'){
       try{const p=JSON.parse(localStorage.getItem(profileCache(user.id))||'null') as Profile|null;if(p&&(!p.gestation||p.gestation.revision<=g.revision))localStorage.setItem(profileCache(user.id),JSON.stringify({...p,gestation:g}))}catch{}
+    }
+  }
+  function loveOfflineActivated(){
+    setLoveWake(n=>n+1)
+    if(user&&role==='mother'&&loveDates){
+      try{
+        const key=profileCache(user.id),p=JSON.parse(localStorage.getItem(key)||'null') as Profile|null
+        if(p?.role==='mother'&&p.identity===identity)localStorage.setItem(key,JSON.stringify({...p,loveFavorites:loveDates}))
+      }catch{/* A cópia IndexedDB será preparada pelo hook após a ativação. */}
     }
   }
   const [memberVerified,setMemberVerified]=useState(false),[quotaUntil,setQuotaUntil]=useState(0),[memberRetry,setMemberRetry]=useState(0)
@@ -131,6 +165,15 @@ export default function App(){
       running=true
       try{
         const timersAtStart=timerEpoch.current,loveAtStart=loveEpoch.current
+        let beforeLove:{key:string;revision:number}|null=null
+        try{
+          const prior=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
+          if(prior?.role==='mother'&&localStorage.getItem(offlineConsent(scopeFor(prior.identity)))==='on'){
+            const key=scopeFor(id)+':'+prior.identity
+            beforeLove={key,revision:(await loadLoveLocal(key)).serverRevision}
+          }
+        }catch{/* A verificação do perfil continua mesmo se a cópia local falhar. */}
+        if(!active||authId.current!==id)return
         const p=await getProfile()
         if(!active)return
         serverResponded=true
@@ -139,7 +182,7 @@ export default function App(){
           if(old?.identity)void clearBase(scopeFor(old.identity)).catch(()=>{})
           localStorage.removeItem(cache);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;resetLoveFavorites();setMemberVerified(false);setProfileDenied(true);setChecking(false);return
         }
-        if(!p.ready){setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;resetLoveFavorites();setMemberVerified(false);setProfileDenied(false);setChecking(false);setError('A migração ainda não foi liberada no Supabase. O banco anterior e seus dados locais permanecem intactos.');return}
+        if(!p.ready){setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;resetLoveFavorites();setMemberVerified(false);setProfileDenied(false);setChecking(false);setError('A atualização ainda não está pronta. Seus dados foram preservados.');return}
         if(p.role!=='mother'&&p.role!=='father')throw new Error('Perfil inválido.')
         // O novo servidor confirma a identidade histórica antes de acessar a fila antiga.
         const scope=scopeFor(p.identity)
@@ -153,6 +196,15 @@ export default function App(){
           if(loveAtStart===loveEpoch.current&&!loveWrite.current){
             const dates=Array.isArray(p.loveFavorites)?p.loveFavorites:null
             setLoveDates(dates);cachedFavorites=dates??undefined
+            if(consent&&dates){
+              const key=scopeFor(id)+':'+p.identity
+              try{
+                const local=await updateLoveConfirmed(key,dates,beforeLove?.key===key?beforeLove.revision:0)
+                if(!active||authId.current!==id)return
+                loveLocal.accept(key,local)
+                cachedFavorites=local.confirmed??dates
+              }catch{/* O perfil remoto continua válido; o aviso local informa falhas de armazenamento. */}
+            }
           }else if(consent){
             try{cachedFavorites=(JSON.parse(localStorage.getItem(cache)||'null') as Profile|null)?.loveFavorites}catch{}
           }
@@ -177,23 +229,79 @@ export default function App(){
   async function login(){if(!auth)return;setBusy(true);setError('');try{await loginGoogle()}catch(e){setError(errText(e))}finally{setBusy(false)}}
   async function logout(){setManagementOpen(false);setTimersOpen(false);setLoveHistoryOpen(false);try{if(demo){setDemo(false);setDemoTimers([])}else if(auth){localStorage.removeItem(lastAccountKey);await logoutSupabase();setUser(null);setRole(null);setIdentity('');setGestationConfig(null);setSharedTimers(null);timerEpoch.current++;resetLoveFavorites();authId.current=''}}catch(e){setError(errText(e))}}
   async function installApp(){if(!install){setInstallHelp(true);return}try{await install.prompt();await install.userChoice;setInstall(null)}catch{setInstallHelp(true)}}
+  useEffect(()=>{
+    if(!loveConsent)return
+    const wake=()=>{if(navigator.onLine&&document.visibilityState==='visible')setLoveWake(n=>n+1)}
+    const reconnect=()=>{loveRetryAt.current=0;wake()}
+    const timer=window.setInterval(wake,60000)
+    window.addEventListener('online',reconnect);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake)
+    return()=>{clearInterval(timer);window.removeEventListener('online',reconnect);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake)}
+  },[loveConsent,loveScope])
+  useEffect(()=>{
+    if(!user||!loveConsent||!memberVerified||!online||quotaUntil>Date.now()||!loveLocal.state?.pending.length||
+      loveWrite.current||loveRetryAt.current>Date.now()||document.visibilityState!=='visible')return
+    const id=user.id,key=loveScope,operation=Symbol(),owner=loveOwner.current
+    loveWrite.current=operation;loveEpoch.current++
+    let sent=false
+    void (async()=>{
+      let entry:Awaited<ReturnType<typeof claimLove>>
+      try{
+        entry=await claimLove(key,owner)
+        if(!entry)return
+        if(authId.current!==id||loveScopeRef.current!==key||!navigator.onLine){await releaseLove(key,owner,entry.id);return}
+        setLoveSyncing(true)
+        const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),30000)
+        let confirmed:string[]
+        try{confirmed=await rpc<string[]>('nf_love_favorite_set',{p_date:entry.date,p_favorite:entry.favorite},controller.signal)}
+        finally{clearTimeout(timeout)}
+        if(!Array.isArray(confirmed))throw new Error('Resposta inválida.')
+        const next=await confirmLove(key,owner,entry.id,confirmed)
+        sent=true
+        if(authId.current===id&&loveScopeRef.current===key){
+          loveLocal.accept(key,next);setLoveDates(next.confirmed??confirmed);setLoveError('')
+          try{
+            const cache=profileCache(id),p=JSON.parse(localStorage.getItem(cache)||'null') as Profile|null
+            if(p?.role==='mother'&&p.identity===identity)localStorage.setItem(cache,JSON.stringify({...p,loveFavorites:next.confirmed??confirmed}))
+          }catch{/* A confirmação e a fila já estão salvas atomicamente no IndexedDB. */}
+        }
+      }catch(e){
+        if(entry){const next=await releaseLove(key,owner,entry.id).catch(()=>null);if(next&&authId.current===id&&loveScopeRef.current===key)loveLocal.accept(key,next)}
+        if(authId.current===id&&loveScopeRef.current===key){
+          loveRetryAt.current=Date.now()+60000
+          if(quotaError(e))pauseQuota(identity)
+          else if(permissionError(e))setMemberRetry(n=>n+1)
+          setLoveError('Escolha guardada neste aparelho. A sincronização será tentada novamente.')
+        }
+      }finally{
+        if(loveWrite.current===operation){
+          loveWrite.current=null;loveEpoch.current++;setLoveSyncing(false)
+          if(sent)setLoveWake(n=>n+1)
+        }
+      }
+    })()
+  },[user,loveConsent,loveScope,memberVerified,online,quotaUntil,loveLocal.state?.version,loveWake])
   const activeRole=demo?demoRole:role
   const showLoveHistory=!!user&&canShowLoveHistory(activeRole,demo)
-  const loveFavorites:LoveFavorites|undefined=showLoveHistory?{dates:loveDates,canEdit:memberVerified&&online&&loveDates!==null,busy:loveBusy,error:loveError,toggle:(d,f)=>void toggleLoveFavorite(d,f)}:undefined
+  const displayedLoveDates=loveConsent?overlayLoveFavorites(loveLocal.state?.confirmed??loveDates,loveLocal.state?.pending??[]):loveDates
+  const loveFavorites:LoveFavorites|undefined=showLoveHistory?{
+    dates:displayedLoveDates,canEdit:loveConsent?!!loveLocal.state&&loveLocal.state.confirmed!==null&&!loveLocal.error:memberVerified&&online&&loveDates!==null,
+    busy:loveSaving||loveBusy,error:loveError||loveLocal.error,toggle:(d,f)=>void toggleLoveFavorite(d,f),
+    pendingDates:loveLocal.state?.pending.map(e=>e.date)??[],syncing:loveSyncing,offlineEnabled:loveConsent
+  }:undefined
   useEffect(()=>{if(!showLoveHistory)setLoveHistoryOpen(false)},[showLoveHistory])
   return <><header><div className="topbar"><div className="brand"><span className="brand-icon"><HeartHandshake size={28}/></span><div><strong>Nosso Filho <small>v{VERSION}</small></strong><span>Uma escolha a dois</span></div></div><div className="top-actions">{activeRole&&<span className="role"><span className="dot"/>{roleLabel(activeRole)}</span>}{activeRole&&<button className="icon-btn" title="Gestão de atividades" aria-label="Gestão de atividades" onClick={()=>setManagementOpen(true)}><BarChart3 size={20}/></button>}{activeRole&&<TimerButton timers={(demo?demoTimers:sharedTimers)??[]} open={()=>setTimersOpen(true)}/>}{showLoveHistory&&<LoveHistoryButton role={activeRole} demo={demo} open={()=>setLoveHistoryOpen(true)}/>}<button className="icon-btn" title="Instalar" aria-label="Instalar aplicativo" onClick={installApp}><Smartphone size={19}/></button><button className="icon-btn" title="Alternar tema" aria-label="Alternar tema" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button>{(user||demo)&&<button className="icon-btn" title="Sair" aria-label="Sair" onClick={logout}><LogOut size={20}/></button>}</div></div></header>
   {error&&<div className="global-error message" role="alert"><AlertCircle size={18}/>{error}</div>}
-  {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate} loveFavorites={loveFavorites}/>:
+  {activeRole&&(demo||user)?<Workspace key={demo?'demo':identity+':'+activeRole} role={activeRole} uid={demo?'demo-'+demoRole:identity} demo={demo} memberVerified={demo||memberVerified} quotaUntil={quotaUntil} pauseQuota={()=>identity&&pauseQuota(identity)} switchRole={setDemoRole} managementOpen={managementOpen} closeManagement={()=>setManagementOpen(false)} dueDate={gestationConfig?.dueDate} loveFavorites={loveFavorites} onOfflineActivated={loveOfflineActivated}/>:
   <main className="welcome"><div className="welcome-card"><div className="welcome-icon"><Baby size={44} strokeWidth={1.5}/></div><h1>O primeiro nome de uma grande história.</h1><p>Um espaço reservado para escolherem juntos o nome do filho de vocês.</p>
-  {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>Configure o Supabase para ativar o login e a sincronização.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>{quotaUntil>Date.now()?'Limitação temporária do Supabase':profileDenied?'Acesso aguardando autorização':'Aguardando conexão com o Supabase'}</b><p>{quotaUntil>Date.now()?'Não foi possível consultar o perfil e não há uma base offline acessível. A próxima tentativa será '+date(quotaUntil)+'. Não recadastre o usuário.':profileDenied?'Peça ao administrador para vincular seu UUID ao perfil autorizado no Supabase.':'A autorização ainda não pôde ser confirmada. Aguarde a conexão; se a base offline já foi preparada, ela será recuperada.'}</p></div></div><div className="uid"><code>{user.id}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.id);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
+  {loading||checking?<p role="status">Conectando…</p>:!auth?<><div className="callout"><AlertCircle size={19}/><div><b>Configuração inicial pendente</b><p>O acesso ainda não foi configurado.</p></div></div><button className="primary full" onClick={()=>setDemo(true)}>Experimentar a demonstração</button><small>Dados temporários, sem acesso ao banco.</small></>:!user?<button className="google full" disabled={busy} onClick={login}><b className="google-g">G</b>{busy?'Conectando…':'Entrar com Google'}</button>:<><div className="callout"><ShieldCheck size={20}/><div><b>{quotaUntil>Date.now()?'Conexão temporariamente limitada':profileDenied?'Acesso aguardando autorização':'Aguardando conexão'}</b><p>{quotaUntil>Date.now()?'Não foi possível consultar o perfil e não há uma base offline acessível. A próxima tentativa será '+date(quotaUntil)+'. Não recadastre o usuário.':profileDenied?'Envie o código abaixo ao administrador para liberar seu acesso.':'A autorização ainda não pôde ser confirmada. Aguarde a conexão; se a base offline já foi preparada, ela será recuperada.'}</p></div></div><div className="uid"><code>{user.id}</code><button className="icon-btn" aria-label="Copiar UID" onClick={async()=>{try{await navigator.clipboard.writeText(user.id);setCopied(true)}catch{setError('Selecione e copie o UID manualmente.')}}}>{copied?<Check size={18}/>:<Copy size={18}/>}</button></div><small>{user.email}</small></>}
   <div className="privacy"><ShieldCheck size={16}/> Somente os perfis autorizados acessam os nomes.</div></div></main>}
   {installHelp&&<Modal title="Instalar no celular" close={()=>setInstallHelp(false)}><p>No Android, abra no Chrome e use o menu ⋮, “Instalar aplicativo” ou “Adicionar à tela inicial”. No iPhone, abra no Safari, toque em Compartilhar e em “Adicionar à Tela de Início”.</p><p>É necessário estar conectado à internet para sincronizar as avaliações.</p><button className="primary full" onClick={()=>setInstallHelp(false)}>Entendi</button></Modal>}
   {timersOpen&&activeRole&&(demo||user)&&<Modal title="Cronômetros" wide close={()=>setTimersOpen(false)}><Suspense fallback={<p role="status">Carregando cronômetros…</p>}><TimerDashboard demo={demo} memberVerified={memberVerified} config={gestationConfig} onGestationChange={saveGestationConfig} timers={demo?demoTimers:sharedTimers} onTimersChange={updateTimers}/></Suspense></Modal>}
   {loveHistoryOpen&&showLoveHistory&&<Modal title="Histórico de mensagens" wide close={()=>setLoveHistoryOpen(false)}><LoveHistory role={activeRole} demo={demo} favorites={loveFavorites}/></Modal>}
-  {cacheOpen&&<CacheSettings uid={identity||undefined} close={()=>setCacheOpen(false)}/>}
+  {cacheOpen&&<CacheSettings uid={identity||undefined} loveScope={loveScope||undefined} close={()=>setCacheOpen(false)}/>}
   <footer>Nosso Filho · v{VERSION}{db&&<> · <button className="footer-link" onClick={()=>setCacheOpen(true)}>Armazenamento offline</button></>}</footer></>
 }
-function CacheSettings({close,uid}:{close:()=>void;uid?:string}){
+function CacheSettings({close,uid,loveScope}:{close:()=>void;uid?:string;loveScope?:string}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   async function clear(){
     if(!uid)return
@@ -201,18 +309,19 @@ function CacheSettings({close,uid}:{close:()=>void;uid?:string}){
     try{
       const q=await loadQueue(scopeFor(uid))
       if(q.length)throw new Error('Existem avaliações na fila local. Resolva todas antes de limpar o cache.')
+      if(loveScope)await clearLoveLocal(loveScope)
       await clearBase(scopeFor(uid));localStorage.removeItem(offlineConsent(scopeFor(uid)));window.location.reload()
     }catch(e){setError(errText(e));setBusy(false)}
   }
   return <Modal title="Armazenamento offline" close={()=>{if(!busy)close()}}>
     <p>A lista confirmada fica no aparelho quando o modo offline é ativado. A sincronização consulta somente alterações posteriores.</p>
-    <p>Os nomes e avaliações podem permanecer neste dispositivo após sair. Use apenas em aparelho pessoal. Não limpe os dados enquanto houver decisões pendentes.</p>
-    <p>A fila da versão Firebase é preservada separadamente para recuperação. Limpar o cache atual não apaga essa fila anterior.</p>
+    <p>Os nomes e avaliações podem permanecer neste dispositivo após sair. Use apenas em aparelho pessoal. Não limpe os dados enquanto houver avaliações ou favoritas pendentes.</p>
+    <p>Avaliações pendentes da versão anterior ficam preservadas separadamente.</p>
     {error&&<p className="form-error" role="alert">{error}</p>}
     <div className="modal-actions"><button className="secondary" disabled={busy||!uid} onClick={()=>void clear()}>Limpar cache atual</button><button className="secondary" disabled={busy} onClick={close}>Fechar</button></div>
   </Modal>
 }
-function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement,dueDate,loveFavorites}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void;dueDate?:string;loveFavorites?:LoveFavorites}){
+function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRole,managementOpen,closeManagement,dueDate,loveFavorites,onOfflineActivated}:{role:Role;uid:string;demo:boolean;memberVerified:boolean;quotaUntil:number;pauseQuota:()=>void;switchRole:(r:Role)=>void;managementOpen:boolean;closeManagement:()=>void;dueDate?:string;loveFavorites?:LoveFavorites;onOfflineActivated:()=>void}){
   const [names,setNames]=useState<NameRecord[]>([]),[loading,setLoading]=useState(!demo),[dataReady,setDataReady]=useState(demo),[importOpen,setImportOpen]=useState<'text'|'ibge'|false>(false)
   const [category,setCategory]=useState<Category>(()=>defaultCategory(role)),[query,setQuery]=useState(''),[sort,setSort]=useState<Sort>('az')
   const [page,setPage]=useState(1)
@@ -271,7 +380,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
   async function enableOffline(){
     try{
       if(baseAvailable||serverLoaded.current)await saveBase(scope,{role,names:namesRef.current,savedAt:Date.now(),checkpoint:checkpointRef.current})
-      localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);void navigator.storage?.persist?.().catch(()=>{})
+      localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);onOfflineActivated();void navigator.storage?.persist?.().catch(()=>{})
       setSuccess(baseAvailable||serverLoaded.current?'Modo offline preparado neste dispositivo.':'Modo offline autorizado. A base será preparada assim que a lista for carregada.')
     }catch(e){setError(errText(e))}
   }
@@ -336,7 +445,7 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
         const current=await rpc<RankingSnapshot>('nf_ranking_get')
         if(active&&navigator.onLine){setRankSnapshot(current);setRankError('')}
       }catch(e){
-        if(active){setRankSnapshot(null);setRankError(String((e as {code?:string})?.code)==='PGRST202'?'Execute a atualização SQL 2.6.0 para acessar o ranking.':errText(e))}
+        if(active){setRankSnapshot(null);setRankError(String((e as {code?:string})?.code)==='PGRST202'?'O ranking ainda não está disponível. Peça ao administrador para atualizar o aplicativo.':errText(e))}
       }finally{running=false;if(active)setRankLoading(false)}
     }
     const wake=()=>void refresh()
@@ -421,16 +530,16 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     <section className="intro"><div><div className="eyebrow"><Heart size={15}/> NOSSA ESCOLHA</div><h1>Os nomes do nosso filho<span>.</span></h1><p>Cada nome é uma possibilidade para a nossa família.</p></div><div className="intro-actions"><button className="secondary" disabled={blocked} onClick={()=>{setError('');setImportOpen('text')}}><Upload size={18}/> Importar nomes</button><button className="secondary" disabled={blocked||demo} onClick={()=>{setError('');setImportOpen('ibge')}}><Download size={18}/> Sincronizar IBGE</button><button className="primary" disabled={blocked} onClick={newName}><Plus size={21}/> Novo nome</button></div></section>
     <DailyLoveNote role={role} demo={demo} dueDate={dueDate} favorites={loveFavorites}/>
     {!demo&&<div className={'offline-panel '+(paused||!dataReady?'offline-wait':'')} role="status">
-      <div><b>{paused?(offlineEnabled?'Limitação temporária · modo offline':'Limitação temporária'):!dataReady?'Sem confirmação do servidor':syncing?'Sincronizando avaliações…':'Conectado ao Supabase'}</b>
-      <small>{offlineEnabled?(baseAvailable?'Modo offline ativado neste aparelho.':'Modo offline autorizado · aguardando primeira carga.'):'Ative em um aparelho pessoal para continuar avaliando sem conexão ou cota.'}</small>
-      {checkpoint&&<small>Última sincronização: {date(checkpoint.lastSyncAt)} · sincronização incremental disponível.</small>}
+      <div><b>{paused?(offlineEnabled?'Limitação temporária · modo offline':'Limitação temporária'):!dataReady?'Aguardando sincronização':syncing||loveFavorites?.syncing?'Sincronizando alterações…':queue.some(r=>r.state==='pending')||loveFavorites?.pendingDates?.length?'Alterações aguardando sincronização':'Dados sincronizados'}</b>
+      <small>{offlineEnabled?(baseAvailable?'Modo offline ativado neste aparelho.':'Modo offline autorizado · aguardando primeira carga.'):'Ative em um aparelho pessoal para continuar usando sem internet.'}</small>
+      {checkpoint&&<small>Última sincronização: {date(checkpoint.lastSyncAt)}.</small>}
       {paused&&<small>Nova tentativa automática: {date(quotaUntil)}.</small>}
       {offlineEnabled&&!dataReady&&baseAvailable&&<small>Lista local: pode estar desatualizada até a reconexão.</small>}
       {offlineEnabled&&!baseAvailable&&<small>Carregue os nomes uma vez para preparar a base local.</small>}
       {offlineEnabled&&<small>{queue.filter(r=>r.state==='pending').length} pendentes · {queue.filter(r=>r.state==='conflict').length} conflitos · {queue.filter(r=>r.state==='committed').length} aguardando confirmação da lista</small>}</div>
       <div className="offline-actions">{!offlineEnabled&&localLoaded&&<button className="secondary" onClick={()=>{if(window.confirm('Ativar modo offline neste aparelho pessoal? Os nomes e avaliações permanecerão no armazenamento local, mesmo após sair.'))void enableOffline()}}>Ativar offline</button>}
       {(offlineEnabled||queue.length>0)&&<button className="secondary" onClick={()=>setQueueOpen(true)}>Fila de sincronização</button>}
-      {memberVerified&&!paused&&offlineEnabled&&<button className="secondary" onClick={()=>{if(window.confirm('Reconciliar toda a lista? Esta operação consulta novamente todos os nomes no Supabase.')){forceFull.current=true;setConnectionAttempt(n=>n+1)}}}>Reconciliar lista</button>}
+      {memberVerified&&!paused&&offlineEnabled&&<button className="secondary" onClick={()=>{if(window.confirm('Reconciliar toda a lista? Esta operação atualiza novamente toda a lista de nomes.')){forceFull.current=true;setConnectionAttempt(n=>n+1)}}}>Atualizar lista completa</button>}
       {connectionFailed&&!paused&&<button className="secondary" onClick={()=>{setConnectionAttempt(n=>n+1);setSyncRetry(n=>n+1)}}>Reconectar</button>}</div>
     </div>}
     {legacy&&<div className="message error" role="alert">Há registros antigos sem índice de unicidade. Os cadastros e alterações estão bloqueados até a migração.</div>}
@@ -452,8 +561,8 @@ function Workspace({role,uid,demo,memberVerified,quotaUntil,pauseQuota,switchRol
     </section>
     {queueOpen&&<Modal title="Fila de sincronização" close={()=>setQueueOpen(false)} wide>
       <button className="secondary full" onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,identity:uid,role,reviews:queue},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='avaliacoes-offline-nosso-filho.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}><Download size={16}/> Exportar fila local (backup)</button>
-      <label>Restaurar backup da fila<input type="file" accept=".json,application/json" disabled={syncing} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;try{if(file.size>5000000)throw new Error('Arquivo muito grande.');if(!window.confirm('Recuperar as avaliações deste backup? Decisões repetidas serão ignoradas e conflitos serão preservados.'))return;setQueue(await restoreReviewBackup(scope,JSON.parse(await file.text()),uid,role));localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);setSuccess('Backup da fila recuperado.');}catch(e){setError(errText(e))}}}/></label>
-      <p>As avaliações locais não são definitivas até o Supabase confirmar. Uma mudança concorrente é preservada e precisa ser revisada. Não limpe os dados do navegador enquanto houver pendências.</p>
+      <label>Restaurar backup da fila<input type="file" accept=".json,application/json" disabled={syncing} onChange={async e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;try{if(file.size>5000000)throw new Error('Arquivo muito grande.');if(!window.confirm('Recuperar as avaliações deste backup? Decisões repetidas serão ignoradas e conflitos serão preservados.'))return;setQueue(await restoreReviewBackup(scope,JSON.parse(await file.text()),uid,role));localStorage.setItem(offlineConsent(scope),'on');setOfflineEnabled(true);onOfflineActivated();setSuccess('Backup da fila recuperado.');}catch(e){setError(errText(e))}}}/></label>
+      <p>As avaliações locais serão confirmadas quando sincronizadas. Caso outra pessoa tenha alterado o mesmo nome, será preciso revisar a decisão. Não limpe os dados do navegador enquanto houver pendências.</p>
       {!queue.length&&<div className="message success"><CheckCheck size={18}/> Nenhuma avaliação pendente ou em conflito.</div>}
       {queue.map(r=><div key={r.id} className="offline-entry"><b>{r.name} · {statuses[r.to]}</b><small>{date(r.performedAt)} · {r.state==='conflict'?'Conflito':r.state==='committed'?'Sincronizado; aguardando lista':'Salvo localmente'}</small>{r.reason&&<small>{r.reason}</small>}
       {r.state==='conflict'&&<small>Situação atual: {names.find(n=>n.id===r.nameId)?statuses[names.find(n=>n.id===r.nameId)!.status]:'Nome ausente na última lista'}.</small>}
@@ -569,7 +678,7 @@ function ImportModal({initialMode,existing,write,uid,role,demo,close,dataReady}:
       {mode==='text'&&<><label>Lista de nomes<textarea className="import-text" aria-label="Lista de nomes" rows={7} spellCheck={false} maxLength={1000000} value={textList} placeholder={'Francisco\nMiguel\nJoão\nGabriel'} onChange={e=>{setTextList(e.target.value);setPlan(null);setError('')}}/></label><small>Um nome por linha, ou separe por vírgula ou ponto e vírgula. Nomes compostos ou com caracteres inválidos serão ignorados. Até 5.000 nomes por lista.</small><button className="secondary full" disabled={!textList.trim()||running||reading} onClick={analyzeText}><Check size={18}/> Analisar lista</button></>}
       {mode==='file'&&<><label>Selecione um arquivo Excel (.xlsx) ou CSV<input type="file" accept=".csv,.xlsx" disabled={running||reading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void fileSelected(file)}}/></label><small>Colunas: Nome (obrigatória), Significado, Origem e Observações. Apenas nomes simples serão importados.</small></>}
       {mode==='ibge'&&<><p>Ranking nacional masculino do Censo 2022. Consulte e confirme até {ibgeBatchSize.toLocaleString('pt-BR')} posições por lote, sempre continuando da última posição concluída.</p>
-      {demo?<small>O controle de ingestão exige uma conta autorizada no Supabase.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confira a configuração SQL e o perfil autorizado.</p>:!ingestion?<p role="status">Carregando controle de ingestão…</p>:<>
+      {demo?<small>A sincronização do IBGE exige um perfil autorizado.</small>:ingestionError?<p className="form-error" role="alert">{ingestionError} Confira se seu acesso está autorizado.</p>:!ingestion?<p role="status">Carregando dados do IBGE…</p>:<>
       <IbgeIngestionPanel ingestion={ingestion}/>
       {!ingestion.finished&&<button className="secondary full" disabled={reading||running||!dataReady} onClick={()=>void queryIbge()}><Download size={18}/> Consultar próximo lote</button>}</>}
       <small>Nomes registrados por homens podem incluir nomes unissex. A fonte pode fornecer grafias sem acentos.</small>

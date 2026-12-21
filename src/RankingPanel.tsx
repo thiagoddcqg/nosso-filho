@@ -7,7 +7,7 @@ import {rpc} from './supabase'
 import {rankingOrder,moveRank,sameOrder,canConfirmRanking,canProposeRanking,type RankingSnapshot} from './ranking'
 
 const timestamp=(at:number)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(at)
-const message=(e:unknown)=>String((e as {code?:string})?.code)==='PGRST202'?'Execute a atualização SQL da versão 2.6.0 no Supabase.':e instanceof Error?e.message:'Não foi possível acessar o ranking.'
+const message=(e:unknown)=>String((e as {code?:string})?.code)==='PGRST202'?'O ranking ainda não está disponível. Peça ao administrador para atualizar o aplicativo.':e instanceof Error?e.message:'Não foi possível acessar o ranking.'
 
 export function RankingPanel({role,memberVerified,pendingReviews,dirtyRef,names,onSnapshot}:{role:Role;memberVerified:boolean;pendingReviews:boolean;dirtyRef:RefObject<boolean>;names:NameRecord[];onSnapshot:(value:RankingSnapshot)=>void}){
   const [snapshot,setSnapshot]=useState<RankingSnapshot|null>(null)

@@ -16,7 +16,7 @@ it('renderiza indicadores, filtros e dois gráficos a partir dos nomes já receb
   expect(html).toContain('Significados preenchidos</small><strong>1</strong>')
   expect(html).toContain('Campos opcionais preenchidos</small><strong>2</strong>')
   expect(html).toContain('Analisados (nomes únicos)</small><strong>1</strong>')
-  expect(html).toContain('Nenhuma consulta extra ao Supabase')
+  expect(html).toContain('Nenhuma consulta adicional ao banco de dados')
 })
 
 it('mostra o painel offline, as pendências locais e os conflitos com gráficos empilhados',()=>{

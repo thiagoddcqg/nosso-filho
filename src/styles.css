@@ -242,3 +242,9 @@
 .love-history-tabs .secondary{min-height:40px;display:flex;align-items:center;gap:7px}
 .love-history-tabs .secondary[aria-pressed=true]{color:var(--pink);border-color:var(--pink);background:var(--surface2)}
 .love-favorites-count{font-variant-numeric:tabular-nums;font-size:12px}
+
+/* O ponto âmbar indica uma escolha salva localmente e ainda não sincronizada. */
+.love-favorite-btn{position:relative}
+.love-pending-dot{position:absolute;right:5px;bottom:5px;width:9px;height:9px;border:1px solid var(--surface);border-radius:50%;background:var(--amber)}
+.love-favorite-status{display:flex;align-items:center;gap:5px;color:var(--amber);font-size:12px;line-height:1.45}
+.love-favorite-status svg{flex:none}

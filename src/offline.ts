@@ -28,7 +28,7 @@ const open=()=>new Promise<IDBDatabase>((resolve,reject)=>{
   r.onupgradeneeded=()=>{r.result.createObjectStore('base');r.result.createObjectStore('queue')}
   r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)
 })
-async function transact<T>(store:'base'|'queue',scope:string,mode:IDBTransactionMode,transform:(value:any)=>{result:T;write?:unknown;remove?:boolean}):Promise<T>{
+export async function transact<T>(store:'base'|'queue',scope:string,mode:IDBTransactionMode,transform:(value:any)=>{result:T;write?:unknown;remove?:boolean}):Promise<T>{
   const db=await open()
   return new Promise<T>((resolve,reject)=>{
     const tx=db.transaction(store,mode),s=tx.objectStore(store),req=s.get(scope)

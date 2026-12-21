@@ -1,8 +1,17 @@
-# Nosso Filho 2.6.5 — Supabase
+# Nosso Filho 2.6.6 — Supabase
 
 Aplicação PWA privada para escolha compartilhada de nomes. Esta versão substitui o Firestore pelo PostgreSQL no Supabase e usa Supabase Auth com Google. A interface original, papéis mãe/pai, etapas de avaliação, validações, importação manual/Excel/CSV, ranking masculino IBGE, paginação, gestão e modo offline foram mantidos.
 
 **Não exclua o projeto Firebase, não limpe o armazenamento dos celulares e não faça a publicação antes de preparar o novo projeto.** Este pacote é código-fonte e ferramentas de migração; não contém os dados reais nem credenciais. O Firebase é apenas a origem de exportação administrativa e da fila antiga, não uma dependência do app.
+
+## Atualizar da 2.6.4 ou 2.6.5 para a 2.6.6
+
+1. Se ainda estiver na 2.6.4, execute **supabase/upgrade-2.6.5.sql**, incluído no ZIP cumulativo, antes de publicar. Se já estiver na 2.6.5 com o SQL aplicado, não há SQL novo.
+2. Extraia o ZIP incremental cumulativo na raiz do repositório e publique; ele contém apenas as mudanças desde a 2.6.4 e também pode ser aplicado sobre a 2.6.5. Não há arquivos a excluir.
+3. No perfil Mãe, ative o modo offline em um aparelho pessoal enquanto conectado e aguarde a preparação dos dados. Depois, favorite ou desfavorite mensagens liberadas sem internet. Uma fila independente no IndexedDB mantém a última intenção de cada data, mesmo ao fechar o aplicativo.
+4. Um ponto âmbar e um aviso indicam alterações locais. Quando o aplicativo estiver aberto e conectado, a fila será enviada automaticamente com o mesmo RPC da versão 2.6.5, após confirmar o acesso. Falhas mantêm as escolhas na fila. A última escolha sincronizada de uma data prevalece entre dispositivos.
+5. Não limpe os dados de navegação nem desative o armazenamento offline com pendências. A limpeza pelo próprio aplicativo é bloqueada enquanto houver favoritas pendentes.
+6. Os avisos de conexão e sincronização usam termos simples, sem o nome do fornecedor do banco de dados. Os detalhes técnicos permanecem nesta documentação.
 
 ## Atualizar da 2.6.4 para a 2.6.5
 

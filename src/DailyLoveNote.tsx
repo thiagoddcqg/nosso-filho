@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Heart} from 'lucide-react'
 import {dailyLoveNote} from './dailyLove'
-import {LoveFavoriteButton,type LoveFavorites} from './LoveFavoriteButton'
+import {LoveFavoriteButton,LoveFavoriteStatus,type LoveFavorites} from './LoveFavoriteButton'
 import type {Role} from './domain'
 
 /** The role gate affects presentation only; the notes are bundled public content. */
@@ -35,7 +35,7 @@ function LoveCard({dueDate,favorites}:{dueDate?:string;favorites?:LoveFavorites}
         <span className="daily-love-signature">Com amor, Thiago</span>
         {!note.pastDue&&<small>{note.daysRemaining===0?'Hoje é a data prevista':note.daysRemaining===1?'Falta 1 dia para a data prevista':`Faltam ${note.daysRemaining} dias para a data prevista`}</small>}
       </div>
-      {favorites?.error&&<small className="form-error" role="alert">{favorites.error}</small>}
+      {favorites&&<LoveFavoriteStatus favorites={favorites}/>}
     </div>
   </aside>
 }

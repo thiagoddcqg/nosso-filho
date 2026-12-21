@@ -15,16 +15,17 @@ export const auth=db?.auth??null
 export const projectScope=url
 export const legacyProject=String(import.meta.env.VITE_LEGACY_FIREBASE_PROJECT||'nosso-filho-9a5a8').trim()
 export function scopeFor(identity:string){return 'supabase:'+projectScope+':'+identity}
-export async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
-  if(!db)throw new Error('Supabase não configurado.')
-  const {data,error,status}=await db.rpc(name,args)
+export async function rpc<T>(name:string,args:Record<string,unknown>={},signal?:AbortSignal):Promise<T>{
+  if(!db)throw new Error('Banco de dados não configurado.')
+  const request=db.rpc(name,args)
+  const {data,error,status}=await (signal?request.abortSignal(signal):request)
   if(error){const err=Object.assign(new Error(error.message),{code:error.code,status});throw err}
   return data as T
 }
 export type Profile={identity:string;role:'mother'|'father';ready:boolean;gestation?:GestationConfig|null;timers?:SharedTimer[];loveFavorites?:string[]}
 export function getProfile(){return rpc<Profile|null>('nf_profile')}
 export async function loginGoogle(){
-  if(!auth)throw new Error('Supabase não configurado.')
+  if(!auth)throw new Error('Banco de dados não configurado.')
   const redirectTo=location.origin+location.pathname
   const {error}=await auth.signInWithOAuth({provider:'google',options:{redirectTo,queryParams:{prompt:'select_account'}}})
   if(error)throw error

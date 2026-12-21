@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {CalendarDays,ChevronLeft,ChevronRight,Heart,MessageCircleHeart} from 'lucide-react'
 import {brasiliaDate,loveHistoryPage,loveStart,type LoveHistorySort} from './dailyLove'
-import {LoveFavoriteButton,type LoveFavorites} from './LoveFavoriteButton'
+import {LoveFavoriteButton,LoveFavoriteStatus,type LoveFavorites} from './LoveFavoriteButton'
 import type {Role} from './domain'
 
 export function canShowLoveHistory(role:Role|null,demo=false){return role==='mother'&&!demo}
@@ -41,7 +41,7 @@ function HistoryContent({favorites}:{favorites?:LoveFavorites}){
     {favorites&&<><div className="love-history-tabs" role="group" aria-label="Tipo de mensagem">
       <button type="button" className="secondary" aria-pressed={!onlyFavorites} onClick={()=>{setOnlyFavorites(false);setPage(1)}}>Todas</button>
       <button type="button" className="secondary" aria-pressed={onlyFavorites} disabled={favorites.dates===null} onClick={()=>{setOnlyFavorites(true);setPage(1)}}><Heart size={16} fill={onlyFavorites?'currentColor':'none'}/> Favoritas {favorites.dates!==null&&<span className="love-favorites-count">{favoriteCount}</span>}</button>
-    </div>{!favorites.canEdit&&<small>{favorites.dates===null?'Favoritas indisponíveis. Conecte-se e confira se o banco foi atualizado.':'Conecte-se para adicionar ou remover favoritas.'}</small>}{favorites.error&&<p className="form-error" role="alert">{favorites.error}</p>}</>}
+    </div><LoveFavoriteStatus favorites={favorites}/></>}
     <div className="love-history-controls">
       <label>Data inicial<input type="date" min={loveStart} max={today} value={from} onChange={e=>{setFrom(e.target.value);setPage(1)}}/></label>
       <label>Data final<input type="date" min={loveStart} max={today} value={to} onChange={e=>{setTo(e.target.value);setPage(1)}}/></label>

@@ -72,7 +72,7 @@ export function TimerDashboard({demo,memberVerified,config,onGestationChange,tim
     if(!navigator.onLine||!memberVerified){setLoading(false);setError('Conecte-se para consultar os cronômetros compartilhados.');return}
     operation.current=true;setLoading(true);setError('')
     try{const [list,g]=await Promise.all([rpc<SharedTimer[]>('nf_timer_list'),rpc<GestationConfig>('nf_gestation_get')]);if(active.current){onTimersChange(list);onGestationChange(g)}}
-    catch(e){if(active.current){setError(String((e as {code?:string}).code)==='PGRST202'?'A atualização SQL dos cronômetros precisa ser aplicada no Supabase.':e instanceof Error?e.message:'Não foi possível consultar os cronômetros.')}}
+    catch(e){if(active.current){setError(String((e as {code?:string}).code)==='PGRST202'?'O recurso de cronômetros ainda não está disponível. Peça ao administrador para atualizar o aplicativo.':e instanceof Error?e.message:'Não foi possível consultar os cronômetros.')}}
     finally{operation.current=false;if(active.current)setLoading(false)}
   }
   useEffect(()=>{void refresh()},[memberVerified,online])
